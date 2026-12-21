@@ -169,6 +169,16 @@ class InterfaceTests(unittest.TestCase):
         a.click_check(SimpleNamespace(x=0, y=2, state=1))
         self.assertEqual(a.checked, set())
 
+    def test_mouse_wheel_zoom_direction(self):
+        from types import SimpleNamespace
+        calls = []
+        self.app.step_zoom = lambda index, direction: calls.append((index, direction))
+        self.app.wheel_zoom(SimpleNamespace(delta=120), 0)
+        self.app.wheel_zoom(SimpleNamespace(delta=-120), 1)
+        self.app.wheel_zoom(SimpleNamespace(), 0, 1)
+        self.app.wheel_zoom(SimpleNamespace(delta=0), 0)
+        self.assertEqual(calls, [(0, 1), (1, -1), (0, 1)])
+
     def test_hidden_checked_items_remain_explicit_and_are_processed(self):
         a = self.app
         a.query.set("two")

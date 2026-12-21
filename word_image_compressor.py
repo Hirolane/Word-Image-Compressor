@@ -323,6 +323,7 @@ def get_app_class():
             self.edge = tk.StringVar(value="Не уменьшать")
             self.zooms = [tk.StringVar(value="Вписать"), tk.StringVar(value="Вписать")]
             self.sync = tk.BooleanVar(value=True)
+            self.compensate_zoom = tk.BooleanVar(value=False)
             self.preview_info = [tk.StringVar(value="—"), tk.StringVar(value="—")]
             self.preview_title = tk.StringVar(value="Выберите изображение для сравнения")
             self.decision = tk.StringVar(value="Результат можно одобрить после сжатия.")
@@ -401,6 +402,8 @@ def get_app_class():
             self.preview_label.grid(row=0, column=0, sticky="w")
             ctk.CTkCheckBox(compare_bar, text="Общий масштаб и прокрутка", variable=self.sync,
                             command=self.sync_changed).grid(row=0, column=1, sticky="e", padx=(8, 0))
+            ctk.CTkCheckBox(compare_bar, text="Компенсировать уменьшение", variable=self.compensate_zoom,
+                            command=lambda: self.preview(preserve=True)).grid(row=1, column=1, sticky="e", padx=(8, 0), pady=(4, 0))
             previews = ttk.Frame(comparison)
             previews.grid(row=1, column=0, sticky="nsew")
             previews.rowconfigure(0, weight=1)
@@ -423,6 +426,9 @@ def get_app_class():
                 canvas.bind("<Control-MouseWheel>", lambda e, i=col: self.wheel_zoom(e, i))
                 canvas.bind("<Control-Button-4>", lambda e, i=col: self.wheel_zoom(e, i, 1))
                 canvas.bind("<Control-Button-5>", lambda e, i=col: self.wheel_zoom(e, i, -1))
+                canvas.bind("<MouseWheel>", lambda e, i=col: self.wheel_zoom(e, i))
+                canvas.bind("<Button-4>", lambda e, i=col: self.wheel_zoom(e, i, 1))
+                canvas.bind("<Button-5>", lambda e, i=col: self.wheel_zoom(e, i, -1))
                 canvas.bind("<Configure>", self.resize_preview)
                 self.canvases.append(canvas)
                 controls = ttk.Frame(frame)
@@ -722,7 +728,8 @@ def get_app_class():
             self.change_zoom(index)
 
         def wheel_zoom(self, event, index, direction=None):
-            self.step_zoom(index, direction if direction is not None else (1 if event.delta > 0 else -1))
+            if direction is not None or event.delta:
+                self.step_zoom(index, direction if direction is not None else (1 if event.delta > 0 else -1))
             return "break"
 
         def resize_preview(self, _event=None):
@@ -828,6 +835,7 @@ def get_app_class():
             def done(result):
                 self.source, self.backup, self.pictures = source, result[0], result[1]
                 self.checked.clear()
+                self.check_anchor = None
                 self.kept.clear()
                 self.current = None
                 self.dirty = False
@@ -1012,10 +1020,12 @@ def get_app_class():
         def preview(self, preserve=False):
             centers = []
             for canvas in self.canvases:
-                bounds = canvas.bbox("all")
-                width, height = (bounds[2] + 6, bounds[3] + 6) if bounds else (1, 1)
-                centers.append((canvas.canvasx(canvas.winfo_width()/2)/max(1, width),
-                                canvas.canvasy(canvas.winfo_height()/2)/max(1, height)))
+                bounds = canvas.bbox("preview_image")
+                if bounds:
+                    centers.append(((canvas.canvasx(canvas.winfo_width()/2) - bounds[0]) / max(1, bounds[2] - bounds[0]),
+                                    (canvas.canvasy(canvas.winfo_height()/2) - bounds[1]) / max(1, bounds[3] - bounds[1])))
+                else:
+                    centers.append((0.5, 0.5))
             self.photos.clear()
             for canvas in self.canvases:
                 canvas.delete("all")
@@ -1045,7 +1055,12 @@ def get_app_class():
                     self.preview_cache_key = cache_key
                 fit_box = (max(1, min(c.winfo_width() for c in self.canvases) - 12),
                            max(1, min(c.winfo_height() for c in self.canvases) - 12))
-                shared_fit = min([1.0] + [min(fit_box[0]/im.width, fit_box[1]/im.height) for im in self.preview_cache if im is not None])
+                reference = self.preview_cache[0]
+                compensation = (reference.width / self.preview_cache[1].width
+                                if self.compensate_zoom.get() and self.preview_cache[1] is not None else 1.0)
+                factors = (1.0, compensation)
+                shared_fit = min([1.0] + [min(fit_box[0]/(im.width * factor), fit_box[1]/(im.height * factor))
+                                          for im, factor in zip(self.preview_cache, factors) if im is not None])
                 for index, (canvas, data) in enumerate(zip(self.canvases, [p.original, p.result])):
                     if data is None:
                         self.preview_info[index].set("После: ещё не обработано")
@@ -1055,11 +1070,12 @@ def get_app_class():
                         resolution = f"{original.format} • {original.width}×{original.height} пикс."
                     image = self.preview_cache[index]
                     if self.zooms[index].get() == "Вписать":
-                        factor = shared_fit if self.sync.get() else min(1, (canvas.winfo_width()-12)/image.width, (canvas.winfo_height()-12)/image.height)
+                        factor = shared_fit if self.sync.get() else min(1, (canvas.winfo_width()-12)/(image.width * factors[index]), (canvas.winfo_height()-12)/(image.height * factors[index]))
                         factor = max(0.001, factor)
                     else:
                         factor = int(self.zooms[index].get().rstrip("%")) / 100
                     canvas.scale_percent = factor * 100
+                    factor *= factors[index]
                     self.preview_info[index].set(f"{'До' if index == 0 else 'После'}: {resolution} • {size_text(len(data))} • масштаб {factor*100:.1f}%")
                     target = (max(1, round(image.width * factor)), max(1, round(image.height * factor)))
                     if target[0] * target[1] > 40_000_000:
@@ -1068,11 +1084,15 @@ def get_app_class():
                     image = image.resize(target, Image.Resampling.LANCZOS)
                     photo = ImageTk.PhotoImage(image)
                     self.photos.append(photo)
-                    canvas.create_image(6, 6, image=photo, anchor="nw")
-                    canvas.configure(scrollregion=(0, 0, image.width + 12, image.height + 12))
-                    center = centers[0 if self.sync.get() else index]
-                    canvas.xview_moveto(max(0, center[0] - canvas.winfo_width() / (2 * (image.width + 12))) if preserve else 0)
-                    canvas.yview_moveto(max(0, center[1] - canvas.winfo_height() / (2 * (image.height + 12))) if preserve else 0)
+                    region_width = max(canvas.winfo_width(), image.width + 12)
+                    region_height = max(canvas.winfo_height(), image.height + 12)
+                    x = (region_width - image.width) / 2
+                    y = (region_height - image.height) / 2
+                    canvas.create_image(x, y, image=photo, anchor="nw", tags="preview_image")
+                    canvas.configure(scrollregion=(0, 0, region_width, region_height))
+                    center = centers[0 if self.sync.get() else index] if preserve else (0.5, 0.5)
+                    canvas.xview_moveto(max(0, (x + center[0] * image.width - canvas.winfo_width() / 2) / region_width))
+                    canvas.yview_moveto(max(0, (y + center[1] * image.height - canvas.winfo_height() / 2) / region_height))
             except Exception as exc:
                 self.preview_title.set(f"Предпросмотр недоступен: {exc}")
                 self.emit("Ошибка предпросмотра:\n" + traceback.format_exc(), logging.ERROR)
