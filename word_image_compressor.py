@@ -508,6 +508,7 @@ def get_app_class():
             ttk.Label(experimental, textvariable=self.jpeg_background).pack(anchor="w")
             ttk.Label(experimental, text="Качество — слайдер JPG. Уровень и палитра PNG не применяются.", wraplength=235).pack(anchor="w", pady=(6, 0))
             ttk.Label(settings, text="Настройки применятся при следующем сжатии.", wraplength=235).pack(anchor="w", pady=(8, 0))
+            self.bind_settings_wheel(self.settings_canvas)
             processing = ttk.Frame(sidebar, padding=(3, 5, 5, 0))
             processing.grid(row=1, column=0, columnspan=2, sticky="ew")
             ttk.Label(processing, textvariable=self.selection_info, wraplength=255).pack(anchor="w", pady=(0, 6))
@@ -558,6 +559,27 @@ def get_app_class():
             else:
                 self.sidebar.grid()
                 self.settings_button.configure(text="Скрыть настройки ▸")
+
+        def bind_settings_wheel(self, widget):
+            # Bind the actual Tk children of CustomTkinter controls as well.
+            if not isinstance(widget, ctk.CTkBaseClass):
+                widget.bind("<MouseWheel>", self.scroll_settings, add="+")
+                widget.bind("<Button-4>", self.scroll_settings, add="+")
+                widget.bind("<Button-5>", self.scroll_settings, add="+")
+            for child in widget.winfo_children():
+                self.bind_settings_wheel(child)
+
+        def scroll_settings(self, event):
+            if event.num == 4:
+                steps = -1
+            elif event.num == 5:
+                steps = 1
+            elif event.delta:
+                steps = -(1 if event.delta > 0 else -1) * max(1, abs(event.delta) // 120)
+            else:
+                return "break"
+            self.settings_canvas.yview_scroll(steps, "units")
+            return "break"
 
         def collapsible(self, parent, title):
             container = ttk.Frame(parent)

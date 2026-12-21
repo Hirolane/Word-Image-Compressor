@@ -203,6 +203,14 @@ class InterfaceTests(unittest.TestCase):
         self.app.wheel_zoom(SimpleNamespace(delta=0), 0)
         self.assertEqual(calls, [(0, 1), (1, -1), (0, 1)])
 
+    def test_settings_wheel_scrolls_in_both_directions(self):
+        from types import SimpleNamespace
+        calls = []
+        self.app.settings_canvas = SimpleNamespace(yview_scroll=lambda amount, units: calls.append((amount, units)))
+        for num, delta in ((0, -120), (0, 1), (4, 0), (5, 0), (0, 0)):
+            self.assertEqual(self.app.scroll_settings(SimpleNamespace(num=num, delta=delta)), "break")
+        self.assertEqual(calls, [(1, "units"), (-1, "units"), (-1, "units"), (1, "units")])
+
     def test_drag_preview_respects_synchronization(self):
         from types import SimpleNamespace
         class Canvas(Widget):
