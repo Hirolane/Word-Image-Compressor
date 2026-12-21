@@ -251,6 +251,14 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(canvas.options["scrollregion"], (0, 0, 260, 400))
         self.assertEqual(canvas.position, 0)
 
+    def test_memory_indicator_uses_process_resident_memory(self):
+        from types import SimpleNamespace
+        a = self.app
+        a.memory_info = tk.StringVar(master=self.interp)
+        a.process = SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=2 * 1024**2))
+        a.update_memory()
+        self.assertIn("2.00", a.memory_info.get())
+
     def test_drag_preview_respects_synchronization(self):
         from types import SimpleNamespace
         class Canvas(Widget):

@@ -269,6 +269,7 @@ def size_text(size: int) -> str:
 def get_app_class():
     import tkinter as tk
     import customtkinter as ctk
+    import psutil
     from tkinter import ttk, filedialog, messagebox
     from PIL import ImageTk
 
@@ -325,6 +326,9 @@ def get_app_class():
             self.sync = tk.BooleanVar(value=True)
             self.compensate_zoom = tk.BooleanVar(value=False)
             self.regular_zoom_step = tk.BooleanVar(value=False)
+            self.limit_preview = tk.BooleanVar(value=True)
+            self.memory_info = tk.StringVar(value="Память: —")
+            self.process = psutil.Process()
             self.preview_info = [tk.StringVar(value="—"), tk.StringVar(value="—")]
             self.preview_title = tk.StringVar(value="Выберите изображение для сравнения")
             self.decision = tk.StringVar(value="Результат можно одобрить после сжатия.")
@@ -412,8 +416,12 @@ def get_app_class():
                             command=self.sync_changed).pack(side="left", padx=(0, 8))
             ctk.CTkCheckBox(zoom_options, text="Компенсировать уменьшение", variable=self.compensate_zoom,
                             command=lambda: self.preview(preserve=True)).pack(side="left")
-            ctk.CTkCheckBox(compare_bar, text="Шаг колеса ×1,2", variable=self.regular_zoom_step).grid(
-                row=2, column=0, columnspan=3, sticky="e", pady=(2, 0))
+            extra_options = ttk.Frame(compare_bar)
+            extra_options.grid(row=2, column=0, columnspan=3, sticky="e", pady=(2, 0))
+            ttk.Label(extra_options, textvariable=self.memory_info).pack(side="left", padx=(0, 10))
+            ctk.CTkCheckBox(extra_options, text="Шаг колеса ×1,2", variable=self.regular_zoom_step).pack(side="left", padx=(0, 8))
+            ctk.CTkCheckBox(extra_options, text="Лимит 40 Мп", variable=self.limit_preview,
+                            command=lambda: self.preview(preserve=True)).pack(side="left")
             previews = ttk.Frame(comparison)
             previews.grid(row=1, column=0, sticky="nsew")
             previews.rowconfigure(0, weight=1)
@@ -552,11 +560,19 @@ def get_app_class():
             root.bind("<Configure>", self.resize_labels, add="+")
             root.after(100, self.poll)
             root.after(120, self.initial_split)
+            self.update_memory()
             self.refresh()
 
         def control(self, widget, normal_state="normal"):
             self.input_controls.append((widget, normal_state))
             return widget
+
+        def update_memory(self):
+            try:
+                self.memory_info.set(f"Память: {size_text(self.process.memory_info().rss)}")
+            except (psutil.Error, OSError):
+                self.memory_info.set("Память: —")
+            self.root.after(2000, self.update_memory)
 
         def toggle_settings(self):
             if self.sidebar.winfo_manager():
@@ -1188,7 +1204,7 @@ def get_app_class():
                     factor *= factors[index]
                     self.preview_info[index].set(f"{'До' if index == 0 else 'После'}: {resolution} • {size_text(len(data))} • масштаб {factor*100:.1f}%")
                     target = (max(1, round(image.width * factor)), max(1, round(image.height * factor)))
-                    if target[0] * target[1] > 40_000_000:
+                    if self.limit_preview.get() and target[0] * target[1] > 40_000_000:
                         canvas.delete("all")
                         canvas.configure(scrollregion=(0, 0, 1, 1))
                         canvas.create_text(15, 25, text="Предпросмотр больше 40 Мп. Уменьшите масштаб.",

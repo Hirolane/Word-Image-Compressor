@@ -11,7 +11,7 @@ goto dependencies
 python -m venv .venv
 if errorlevel 1 goto error
 :dependencies
-".venv\Scripts\python.exe" -c "from PIL import Image; import customtkinter" >nul 2>nul
+".venv\Scripts\python.exe" -c "from PIL import Image; import customtkinter; import psutil" >nul 2>nul
 if not errorlevel 1 goto run
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto error
