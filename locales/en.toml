@@ -1,6 +1,5 @@
 [messages]
 language_settings = "Language"
-language_restart = "Restart the application to apply the selected language."
 language_save_error = "Could not save the language setting: {0}"
 output_0_backup_1 = "\n\nOutput: {0}\n\nBackup: {1}"
 hidden_by_filter_0 = " (hidden by filter: {0})"

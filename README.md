@@ -19,7 +19,7 @@ python word_image_compressor.py
 
 На macOS/Linux команда может называться `python3`. Нужен Tkinter: на Ubuntu/Debian — пакет `python3-tk`; на macOS проще использовать Python с python.org.
 
-Язык выбирается в меню «Просмотр» → «Language / Язык» и применяется после перезапуска. Выбор сохраняется в `WordImageCompressor/settings.toml` в папке настроек пользователя (`%APPDATA%` в Windows или `$XDG_CONFIG_HOME`, по умолчанию `~/.config`, в других системах). Переводы находятся в файлах `locales/ru.toml` и `locales/en.toml`.
+Язык выбирается в списке **RU / EN** справа от кнопки выбора файла и применяется сразу, без перезапуска. Во время обработки переключатель недоступен. Выбор сохраняется в `WordImageCompressor/settings.toml` в папке настроек пользователя (`%APPDATA%` в Windows или `$XDG_CONFIG_HOME`, по умолчанию `~/.config`, в других системах). Переводы находятся в файлах `locales/ru.toml` и `locales/en.toml`.
 
 ## Интерфейс
 

@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import uuid4
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
@@ -25,7 +25,8 @@ from zipfile import ZipFile
 
 from PIL import Image, ImageOps
 
-from localization import LANGUAGE, save_language, translate
+import localization
+from localization import save_language, translate
 
 
 @dataclass
@@ -37,7 +38,7 @@ class Picture:
 	height: int
 	result: bytes | None = None
 	approved: bool = False
-	note: str = translate("not_processed")
+	note: str = field(default_factory=lambda: translate("not_processed"))
 
 	@property
 	def output_format(self):
@@ -485,6 +486,7 @@ def get_app_class():
 			self.busy = False
 			self.events = queue.Queue()
 			self.input_controls = []
+			self.changing_language = False
 			self.png_controls = []
 
 			try:
@@ -568,7 +570,7 @@ def get_app_class():
 			self._build_status_bar(outer)
 
 			for var in (self.query, self.kind, self.state, self.minimum):
-				var.trace_add("write", lambda *_: self.refresh())
+				var.trace_add("write", self.filter_changed)
 
 			self.emit(translate("program_started_version_2_2") + str(self.log_path))
 			root.report_callback_exception = self.callback_error
@@ -583,18 +585,48 @@ def get_app_class():
 			bar = ttk.Frame(outer, padding=(0, 0, 0, 4))
 
 			bar.grid(row=0, column=0, sticky="ew")
-			bar.columnconfigure(0, weight=1)
-			self.file_label = ttk.Label(bar, textvariable=self.path, width=1)
+			bar.columnconfigure(0, weight=1, uniform="header")
+			bar.columnconfigure(2, weight=1, uniform="header")
+			document_info = ttk.Frame(bar)
+
+			document_info.grid(row=0, column=0, sticky="ew")
+			document_info.columnconfigure(0, weight=1)
+			self.file_label = ttk.Label(document_info, textvariable=self.path, width=1)
 
 			self.file_label.grid(row=0, column=0, sticky="ew")
-			self.backup_label = ttk.Label(bar, textvariable=self.backup_status)
+			self.backup_label = ttk.Label(document_info, textvariable=self.backup_status)
 
 			self.backup_label.grid(row=0, column=1, sticky="e", padx=(8, 0))
+			ttk.Label(bar, textvariable=self.memory_info).grid(
+				row=0, column=1, padx=8
+			)
+			header_actions = ttk.Frame(bar)
+
+			header_actions.grid(row=0, column=2, sticky="e")
 			self.open_button = ctk.CTkButton(
-				bar, text=translate("choose_word_file"), command=self.open_file
+				header_actions,
+				text=translate("choose_word_file"),
+				command=self.open_file,
 			)
 
-			self.open_button.grid(row=0, column=2, padx=(8, 0), sticky="e")
+			self.open_button.grid(row=0, column=0, sticky="e")
+			self.language_choice = tk.StringVar(value=localization.LANGUAGE.upper())
+			language_selector = self.control(
+				ttk.Combobox(
+					header_actions,
+					textvariable=self.language_choice,
+					values=("RU", "EN"),
+					state="readonly",
+					width=3,
+				),
+				"readonly",
+			)
+
+			language_selector.grid(row=0, column=1, padx=(6, 0))
+			language_selector.bind(
+				"<<ComboboxSelected>>",
+				lambda _: self.change_language(self.language_choice.get().lower()),
+			)
 
 			filters = self.filters = ttk.Frame(outer, padding=(0, 0, 0, 4))
 
@@ -745,9 +777,6 @@ def get_app_class():
 				width=105,
 				command=lambda: self.preview(preserve=True),
 			).grid(row=0, column=2, padx=(4, 0))
-			ttk.Label(compare_bar, textvariable=self.memory_info).grid(
-				row=0, column=3, padx=(6, 0)
-			)
 			options_button = ttk.Menubutton(
 				compare_bar, text=translate("view"), width=9
 			)
@@ -771,19 +800,6 @@ def get_app_class():
 					translate("checkboxes_select_images_for_compression"),
 				),
 			)
-			options_menu.add_separator()
-			language_menu = tk.Menu(options_menu, tearoff=False)
-			self.language_choice = tk.StringVar(value=LANGUAGE)
-
-			for language, label in (("ru", "Русский"), ("en", "English")):
-				language_menu.add_radiobutton(
-					label=label,
-					value=language,
-					variable=self.language_choice,
-					command=lambda selected=language: self.change_language(selected),
-				)
-
-			options_menu.add_cascade(label="Language / Язык", menu=language_menu)
 			options_button.configure(menu=options_menu)
 			self.table_button = ctk.CTkButton(
 				compare_bar, text=translate("list"), width=70, command=self.toggle_table
@@ -1015,7 +1031,7 @@ def get_app_class():
 				),
 				"readonly",
 			).pack(fill="x", pady=(0, 4))
-			png = self.collapsible(settings, translate("png_settings"))
+			png = self.collapsible(settings, "png_settings")
 
 			ttk.Label(png, text=translate("lossless_level_0_9")).pack(
 				anchor="w", pady=(0, 4)
@@ -1050,7 +1066,7 @@ def get_app_class():
 				text=translate("palette_reduction_changes_colors_with"),
 				wraplength=235,
 			).pack(anchor="w", pady=(6, 0))
-			experimental = self.collapsible(settings, translate("experimental"))
+			experimental = self.collapsible(settings, "experimental")
 
 			self.control(
 				ctk.CTkCheckBox(
@@ -1160,11 +1176,24 @@ def get_app_class():
 
 			return widget
 
+		def filter_changed(self, *_):
+			if not self.changing_language:
+				self.refresh()
+
 		def change_language(self, language):
+			old_language = localization.LANGUAGE
+
+			if self.busy or language == old_language:
+				self.language_choice.set(old_language.upper())
+
+				return
+
 			try:
+				new_catalogue = localization.load_catalog(language)
+				localization.validate_catalogue(new_catalogue)
 				save_language(language)
-			except OSError as exc:
-				self.language_choice.set(LANGUAGE)
+			except (OSError, ValueError, KeyError) as exc:
+				self.language_choice.set(old_language.upper())
 				messagebox.showerror(
 					translate("language_settings"),
 					translate("language_save_error").format(exc),
@@ -1172,12 +1201,147 @@ def get_app_class():
 
 				return
 
-			if language != LANGUAGE:
-				messagebox.showinfo(
-					translate("language_settings"), translate("language_restart")
+			old_catalogue = localization.MESSAGES
+			self.changing_language = True
+
+			try:
+				self.translate_interface(old_catalogue, new_catalogue)
+				localization.activate_language(language, new_catalogue)
+				self.update_localized_options()
+			finally:
+				self.changing_language = False
+
+			self.language_choice.set(language.upper())
+			self.root.title(translate("word_image_compressor_2_2"))
+			self.refresh_memory_info()
+			self.refresh()
+
+		def translate_interface(self, old_catalogue, new_catalogue):
+			option_keys = {
+				str(self.kind): ("all_formats",),
+				str(self.state): (
+					"all_results", "needs_review", "approved_2", "original_kept",
+					"no_result", "errors",
+				),
+				str(self.profile): ("gentle", "medium", "strong", "custom"),
+				str(self.png_mode): (
+					"lossless", "256_colors_lossy", "128_colors_lossy",
+					"64_colors_lossy",
+				),
+				str(self.edge): ("do_not_resize",),
+				str(self.zooms[0]): ("fit",),
+				str(self.zooms[1]): ("fit",),
+			}
+			variables = (
+				self.kind, self.state, self.profile, self.png_mode, self.edge,
+				*self.zooms,
+			)
+
+			for variable in variables:
+				value = localization.translate_value(
+					variable.get(), old_catalogue, new_catalogue,
+					option_keys[str(variable)],
 				)
+				variable.set(value)
+
+			for variable in (self.path, self.backup_status, self.status, self.memory_info):
+				variable.set(localization.translate_message(
+					variable.get(), old_catalogue, new_catalogue
+				))
+
+			for picture in self.pictures:
+				if picture.note.startswith(old_catalogue["error_3"]):
+					detail = picture.note[len(old_catalogue["error_3"]):]
+					picture.note = (
+						new_catalogue["error_3"]
+						+ localization.translate_message(
+							detail, old_catalogue, new_catalogue
+						)
+					)
+				else:
+					picture.note = localization.translate_value(
+						picture.note, old_catalogue, new_catalogue
+					)
+
+			self.headings = {
+				key: localization.translate_value(value, old_catalogue, new_catalogue)
+				for key, value in self.headings.items()
+			}
+			self.translate_widgets(self.root, old_catalogue, new_catalogue, option_keys)
+
+		def translate_widgets(self, widget, old_catalogue, new_catalogue, option_keys):
+			if isinstance(widget, tk.Menu):
+				last = widget.index("end")
+
+				if last is not None:
+					for index in range(last + 1):
+						if widget.type(index) in {"separator", "tearoff"}:
+							continue
+
+						label = widget.entrycget(index, "label")
+						widget.entryconfigure(index, label=localization.translate_message(
+							label, old_catalogue, new_catalogue
+						))
+
+			elif isinstance(widget, ttk.Combobox):
+				keys = option_keys.get(str(widget.cget("textvariable")))
+
+				if keys:
+					values = [
+						localization.translate_value(str(value), old_catalogue,
+							new_catalogue, keys)
+						for value in widget.cget("values")
+					]
+					widget.configure(values=values)
+
+			elif not isinstance(getattr(widget, "master", None), ctk.CTkBaseClass):
+				try:
+					text_variable = widget.cget("textvariable")
+				except (AttributeError, tk.TclError, ValueError):
+					text_variable = None
+
+				if not text_variable:
+					try:
+						text = widget.cget("text")
+					except (AttributeError, tk.TclError, ValueError):
+						text = None
+
+					if isinstance(text, str) and text:
+						prefix = text[:2] if text.startswith(("▸ ", "▾ ")) else ""
+						translated = localization.translate_message(
+							text[len(prefix):], old_catalogue, new_catalogue
+						)
+
+						if translated != text[len(prefix):]:
+							widget.configure(text=prefix + translated)
+
+			for child in widget.winfo_children():
+				self.translate_widgets(child, old_catalogue, new_catalogue, option_keys)
+
+		def update_localized_options(self):
+			global PNG_NOTE
+
+			PROFILES.clear()
+			PROFILES.update({
+				translate("gentle"): 90,
+				translate("medium"): 75,
+				translate("strong"): 50,
+			})
+			PNG_MODES.clear()
+			PNG_MODES.update({
+				translate("lossless"): 0,
+				translate("256_colors_lossy"): 256,
+				translate("128_colors_lossy"): 128,
+				translate("64_colors_lossy"): 64,
+			})
+			ZOOMS[0] = translate("fit")
+			PNG_NOTE = translate("png_levels_0_9_are")
 
 		def update_memory(self):
+			self.refresh_memory_info()
+			self.root.after(2000, self.update_memory)
+
+		def refresh_memory_info(self):
 			try:
 				self.memory_info.set(
 					translate("memory_0").format(
@@ -1186,8 +1350,6 @@ def get_app_class():
 				)
 			except (psutil.Error, OSError):
 				self.memory_info.set(translate("memory"))
-
-			self.root.after(2000, self.update_memory)
 
 		def toggle_settings(self):
 			if self.sidebar.winfo_manager():
@@ -1258,7 +1420,7 @@ def get_app_class():
 
 			return "break"
 
-		def collapsible(self, parent, title):
+		def collapsible(self, parent, title_key):
 			container = ttk.Frame(parent)
 
 			container.pack(fill="x", pady=(1, 2))
@@ -1267,12 +1429,14 @@ def get_app_class():
 			def toggle():
 				if body.winfo_manager():
 					body.pack_forget()
-					button.configure(text="▸ " + title)
+					button.configure(text="▸ " + translate(title_key))
 				else:
 					body.pack(fill="x")
-					button.configure(text="▾ " + title)
+					button.configure(text="▾ " + translate(title_key))
 
-			button = ctk.CTkButton(container, text="▸ " + title, command=toggle)
+			button = ctk.CTkButton(
+				container, text="▸ " + translate(title_key), command=toggle
+			)
 
 			button.pack(fill="x")
 
@@ -1381,7 +1545,7 @@ def get_app_class():
 			)
 			count = len(approved)
 
-			if LANGUAGE == "en":
+			if localization.LANGUAGE == "en":
 				noun = translate("change") if count == 1 else translate("changes")
 			elif count % 10 == 1 and count % 100 != 11:
 				noun = translate("change")

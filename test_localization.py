@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import tkinter as tk
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -44,6 +46,19 @@ class LocalizationTests(unittest.TestCase):
 			and isinstance(node.args[0], ast.Constant)
 		}
 		self.assertFalse(used_keys - russian.keys())
+
+	def test_invalid_catalogue_is_rejected(self):
+		english = localization.load_catalog("en")
+		del english["fit"]
+
+		with self.assertRaises(ValueError):
+			localization.validate_catalogue(english)
+
+		english = localization.load_catalog("en")
+		english["processed_0_1_2"] = "Processed: {0}"
+
+		with self.assertRaises(ValueError):
+			localization.validate_catalogue(english)
 
 	def test_language_setting_round_trip_and_invalid_file(self):
 		with tempfile.TemporaryDirectory() as folder:
@@ -90,18 +105,102 @@ class LocalizationTests(unittest.TestCase):
 			subprocess.run([sys.executable, "-c", code], env=environment, check=True)
 
 	def test_language_save_failure_restores_current_selection(self):
-		from word_image_compressor import LANGUAGE, get_app_class
+		from word_image_compressor import get_app_class
 
 		app_class = get_app_class()
 		app = app_class.__new__(app_class)
 		app.language_choice = Mock()
+		app.busy = False
 
 		with patch("word_image_compressor.save_language", side_effect=OSError("x")):
 			with patch("tkinter.messagebox.showerror") as show_error:
 				app.change_language("en")
 
-		app.language_choice.set.assert_called_once_with(LANGUAGE)
+		app.language_choice.set.assert_called_once_with(localization.LANGUAGE.upper())
 		show_error.assert_called_once()
+
+	def test_formatted_message_translation_preserves_values(self):
+		russian = localization.load_catalog("ru")
+		english = localization.load_catalog("en")
+		message = russian["processed_0_1_2"].format(1, 3, "picture.png")
+		translated = localization.translate_message(message, russian, english)
+
+		self.assertEqual(translated, "Processed 1/3: picture.png")
+		self.assertEqual(
+			localization.translate_message(translated, english, russian), message
+		)
+
+	def test_new_picture_uses_active_language(self):
+		from word_image_compressor import Picture
+
+		previous_language = localization.LANGUAGE
+		previous_messages = localization.MESSAGES
+
+		try:
+			localization.activate_language("en")
+			picture = Picture("image.png", b"", "PNG", 1, 1)
+
+			self.assertEqual(picture.note, "Not processed")
+		finally:
+			localization.activate_language(previous_language, previous_messages)
+
+	def test_language_change_translates_selection_and_keeps_results(self):
+		from word_image_compressor import Picture, get_app_class
+
+		app_class = get_app_class()
+		app = app_class.__new__(app_class)
+		interp = tk.Tcl()
+		app.kind = tk.StringVar(master=interp, value="PNG")
+		app.state = tk.StringVar(master=interp, value="Нужна проверка")
+		app.profile = tk.StringVar(master=interp, value="Бережное")
+		app.png_mode = tk.StringVar(master=interp, value="128 цветов (с потерями)")
+		app.edge = tk.StringVar(master=interp, value="Не уменьшать")
+		app.zooms = [
+			tk.StringVar(master=interp, value="Вписать"),
+			tk.StringVar(master=interp, value="150%"),
+		]
+		app.path = tk.StringVar(master=interp, value="file.docx")
+		app.backup_status = tk.StringVar(master=interp, value="")
+		app.status = tk.StringVar(master=interp, value="Обработано 1/3: image.png")
+		app.memory_info = tk.StringVar(master=interp, value="Память: —")
+		picture = Picture("image.png", b"original", "PNG", 1, 1, result=b"result")
+		picture.note = "Готово; проверьте"
+		app.pictures = [picture]
+		app.headings = {"name": "Изображение"}
+		app.root = SimpleNamespace()
+		app.translate_widgets = Mock()
+		russian = localization.load_catalog("ru")
+		english = localization.load_catalog("en")
+
+		app.translate_interface(russian, english)
+		self.assertEqual(app.state.get(), "Needs review")
+		self.assertEqual(app.profile.get(), "Gentle")
+		self.assertEqual(app.png_mode.get(), "128 colors (lossy)")
+		self.assertEqual(app.zooms[0].get(), "Fit")
+		self.assertEqual(app.zooms[1].get(), "150%")
+		self.assertEqual(app.status.get(), "Processed 1/3: image.png")
+		self.assertEqual(picture.note, "Done; review")
+		self.assertEqual(picture.result, b"result")
+
+		app.translate_interface(english, russian)
+		self.assertEqual(app.state.get(), "Нужна проверка")
+		self.assertEqual(app.png_mode.get(), "128 цветов (с потерями)")
+		self.assertEqual(picture.note, "Готово; проверьте")
+		self.assertEqual(picture.result, b"result")
+
+	def test_language_change_is_blocked_while_busy(self):
+		from word_image_compressor import get_app_class
+
+		app_class = get_app_class()
+		app = app_class.__new__(app_class)
+		app.language_choice = Mock()
+		app.busy = True
+
+		with patch("word_image_compressor.save_language") as save:
+			app.change_language("en")
+
+		save.assert_not_called()
+		app.language_choice.set.assert_called_once_with(localization.LANGUAGE.upper())
 
 
 if __name__ == "__main__":
