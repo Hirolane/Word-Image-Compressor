@@ -45,6 +45,12 @@ On macOS and Linux, use `python3` if needed.
 5. **Approve** each result you want to keep, or choose **Keep original**.
 6. Click **Save copy** and choose a new file name.
 
+<details>
+  <summary>How-to-start image</summary>
+  <img width="700" alt="HowToUse" src="https://github.com/user-attachments/assets/539e82be-ff47-4125-9821-a89e26b08fbe" />
+  
+</details>
+
 The original document is not overwritten. A backup is created in a `backups`
 folder next to it. Only approved results smaller than the originals are saved.
 Use the **RU / EN** selector in the top-right corner to change the interface
