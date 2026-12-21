@@ -211,6 +211,28 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual(self.app.scroll_settings(SimpleNamespace(num=num, delta=delta)), "break")
         self.assertEqual(calls, [(1, "units"), (-1, "units"), (-1, "units"), (1, "units")])
 
+    def test_settings_scrollregion_clamps_when_sections_collapse(self):
+        class Canvas(Widget):
+            def __init__(self):
+                super().__init__()
+                self.content_height = 600
+                self.position = None
+            def bbox(self, tag):
+                return (0, 0, 260, self.content_height)
+            def winfo_height(self):
+                return 400
+            def yview_moveto(self, position):
+                self.position = position
+
+        canvas = self.app.settings_canvas = Canvas()
+        self.app.update_settings_scrollregion()
+        self.assertEqual(canvas.options["scrollregion"], (0, 0, 260, 600))
+        self.assertIsNone(canvas.position)
+        canvas.content_height = 300
+        self.app.update_settings_scrollregion()
+        self.assertEqual(canvas.options["scrollregion"], (0, 0, 260, 400))
+        self.assertEqual(canvas.position, 0)
+
     def test_drag_preview_respects_synchronization(self):
         from types import SimpleNamespace
         class Canvas(Widget):

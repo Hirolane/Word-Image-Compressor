@@ -477,8 +477,11 @@ def get_app_class():
             self.settings_canvas.configure(yscrollcommand=settings_scroll.set)
             settings = ttk.Frame(self.settings_canvas, padding=(3, 0, 5, 3))
             settings_window = self.settings_canvas.create_window(0, 0, window=settings, anchor="nw")
-            settings.bind("<Configure>", lambda _: self.settings_canvas.configure(scrollregion=self.settings_canvas.bbox("all")))
-            self.settings_canvas.bind("<Configure>", lambda e: self.settings_canvas.itemconfigure(settings_window, width=e.width))
+            settings.bind("<Configure>", self.update_settings_scrollregion)
+            def resize_settings(event):
+                self.settings_canvas.itemconfigure(settings_window, width=event.width)
+                self.update_settings_scrollregion()
+            self.settings_canvas.bind("<Configure>", resize_settings)
             ttk.Label(settings, text="Настройки сжатия").pack(anchor="w", pady=(0, 5))
             quality_bar = ttk.Frame(settings)
             quality_bar.pack(fill="x")
@@ -568,6 +571,16 @@ def get_app_class():
                 widget.bind("<Button-5>", self.scroll_settings, add="+")
             for child in widget.winfo_children():
                 self.bind_settings_wheel(child)
+
+        def update_settings_scrollregion(self, _event=None):
+            canvas = self.settings_canvas
+            bounds = canvas.bbox("all")
+            if not bounds:
+                return
+            height = max(bounds[3], canvas.winfo_height())
+            canvas.configure(scrollregion=(0, 0, bounds[2], height))
+            if bounds[3] <= canvas.winfo_height():
+                canvas.yview_moveto(0)
 
         def scroll_settings(self, event):
             if event.num == 4:
