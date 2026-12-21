@@ -10,6 +10,11 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from PIL import Image
+import localization
+
+localization.LANGUAGE = "ru"
+localization.MESSAGES = localization.RUSSIAN
+
 from word_image_compressor import Picture, compress_picture, get_app_class
 
 try:

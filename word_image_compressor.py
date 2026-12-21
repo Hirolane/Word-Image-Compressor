@@ -25,6 +25,8 @@ from zipfile import ZipFile
 
 from PIL import Image, ImageOps
 
+from localization import LANGUAGE, save_language, translate
+
 
 @dataclass
 class Picture:
@@ -35,7 +37,7 @@ class Picture:
 	height: int
 	result: bytes | None = None
 	approved: bool = False
-	note: str = "Не обработано"
+	note: str = translate("not_processed")
 
 	@property
 	def output_format(self):
@@ -46,15 +48,26 @@ class Picture:
 		return self.format
 
 
-PROFILES = {"Бережное": 90, "Среднее": 75, "Сильное": 50}
-PNG_NOTE = "PNG: уровень 0–9 — без потерь; палитра уменьшает число цветов с потерями."
+PROFILES = {translate("gentle"): 90, translate("medium"): 75, translate("strong"): 50}
+PNG_NOTE = translate("png_levels_0_9_are")
 PNG_MODES = {
-	"Без потерь": 0,
-	"256 цветов (с потерями)": 256,
-	"128 цветов (с потерями)": 128,
-	"64 цвета (с потерями)": 64,
+	translate("lossless"): 0,
+	translate("256_colors_lossy"): 256,
+	translate("128_colors_lossy"): 128,
+	translate("64_colors_lossy"): 64,
 }
-ZOOMS = ["Вписать", "10%", "25%", "50%", "75%", "100%", "150%", "200%", "400%", "800%"]
+ZOOMS = [
+	translate("fit"),
+	"10%",
+	"25%",
+	"50%",
+	"75%",
+	"100%",
+	"150%",
+	"200%",
+	"400%",
+	"800%",
+]
 
 
 def inspect_document(path: Path, on_log=None) -> list[Picture]:
@@ -65,16 +78,13 @@ def inspect_document(path: Path, on_log=None) -> list[Picture]:
 		names = archive.namelist()
 
 		if len(set(names)) != len(names):
-			raise ValueError("В документе повторяются имена ZIP-частей.")
+			raise ValueError(translate("the_document_contains_duplicate_zip"))
 
 		if "word/document.xml" not in names or "[Content_Types].xml" not in names:
-			raise ValueError("Это не документ Word DOCX.")
+			raise ValueError(translate("this_is_not_a_word"))
 
 		if any(n.lower().startswith("_xmlsignatures/") for n in names):
-			raise ValueError(
-				"Документ подписан цифровой подписью. Сначала сохраните неподписанную"
-				" копию."
-			)
+			raise ValueError(translate("the_document_is_digitally_signed"))
 
 		total_size = 0
 
@@ -87,28 +97,29 @@ def inspect_document(path: Path, on_log=None) -> list[Picture]:
 				".png",
 			}:
 				if name.startswith("word/media/"):
-					log(f"Пропущен неподдерживаемый формат: {name}")
+					log(translate("skipped_unsupported_format_0").format(name))
 
 				continue
 
 			total_size += info.file_size
 
 			if info.file_size > 128 * 1024 ** 2 or total_size > 512 * 1024 ** 2:
-				raise ValueError(
-					"Изображения слишком велики для этой лёгкой программы (128 МБ на"
-					" одно, 512 МБ всего)."
-				)
+				raise ValueError(translate("images_are_too_large_for"))
 
 			data = archive.read(info)
 
 			try:
 				with Image.open(io.BytesIO(data)) as image:
 					if image.format not in {"JPEG", "PNG"}:
-						log(f"Пропущен неподдерживаемый формат содержимого: {name}")
+						log(
+							translate("skipped_unsupported_content_format_0").format(
+								name
+							)
+						)
 						continue
 
 					if getattr(image, "n_frames", 1) > 1:
-						log(f"Пропущено анимированное изображение: {name}")
+						log(translate("skipped_animated_image_0").format(name))
 						continue
 
 					image.verify()
@@ -118,13 +129,16 @@ def inspect_document(path: Path, on_log=None) -> list[Picture]:
 						Picture(name, data, image.format, image.width, image.height)
 					)
 					log(
-						f"Найдено: {name}; {image.format};"
-						f" {image.width}×{image.height}; {size_text(len(data))}"
+						translate("found_0_1_2_3").format(
+							name,
+							image.format,
+							image.width,
+							image.height,
+							size_text(len(data)),
+						)
 					)
 			except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
-				log(
-					f"Пропущено повреждённое/слишком большое изображение: {name}; {exc}"
-				)
+				log(translate("skipped_damaged_oversized_image_0").format(name, exc))
 				# Unsupported or damaged images stay byte-for-byte unchanged.
 				continue
 
@@ -166,7 +180,7 @@ def compress_picture(
 		or png_colors not in {0, 64, 128, 256}
 		or max_edge < 0
 	):
-		raise ValueError("Некорректные параметры сжатия.")
+		raise ValueError(translate("invalid_compression_settings"))
 
 	with Image.open(io.BytesIO(picture.original)) as image:
 		image.load()
@@ -289,8 +303,9 @@ def conversion_parts(
 			changed = True
 
 			log(
-				f"Обновлена связь: {name}, {relation.get('Id')}:"
-				f" {relation.get('Target')}"
+				translate("updated_relationship_0_1_2").format(
+					name, relation.get("Id"), relation.get("Target")
+				)
 			)
 
 		if changed:
@@ -300,7 +315,7 @@ def conversion_parts(
 
 	if missing:
 		raise ValueError(
-			"Не найдены внутренние связи для конвертации: " + ", ".join(missing)
+			translate("no_internal_relationships_found_for") + ", ".join(missing)
 		)
 
 	root = ET.fromstring(archive.read("[Content_Types].xml"))
@@ -321,7 +336,7 @@ def conversion_parts(
 			tag,
 			{"PartName": "/" + quote(new, safe="/"), "ContentType": "image/jpeg"},
 		)
-		log(f"Часть PNG → JPEG: {old} → {new}; ссылок: {references[old]}")
+		log(translate("png_jpeg_part_0_1").format(old, new, references[old]))
 
 	patches["[Content_Types].xml"] = xml_bytes(root)
 
@@ -335,10 +350,10 @@ def commit_document(
 	output = output.resolve()
 
 	if output.suffix.lower() != ".docx":
-		raise ValueError("Результат должен иметь расширение .docx.")
+		raise ValueError(translate("the_output_must_have_a"))
 
 	if output in {source.resolve(), backup.resolve()} or output.exists():
-		raise ValueError("Выберите новое имя: существующие файлы не перезаписываются.")
+		raise ValueError(translate("choose_a_new_name_existing"))
 
 	replacements = {
 		picture.name: picture.result
@@ -349,7 +364,7 @@ def commit_document(
 	}
 
 	if not replacements:
-		raise ValueError("Нет одобренных изображений с уменьшенным размером.")
+		raise ValueError(translate("no_approved_images_with_a"))
 
 	handle, filename = tempfile.mkstemp(suffix=".docx", dir=output.parent)
 
@@ -358,9 +373,10 @@ def commit_document(
 	created = False
 
 	try:
-		with ZipFile(backup) as source_archive, ZipFile(
-			temporary, "w"
-		) as output_archive:
+		with (
+			ZipFile(backup) as source_archive,
+			ZipFile(temporary, "w") as output_archive,
+		):
 			occupied = {name.casefold() for name in source_archive.namelist()}
 			renames = {}
 
@@ -373,7 +389,7 @@ def commit_document(
 
 				if picture.format != "PNG" or picture.output_format != "JPEG":
 					raise ValueError(
-						"Экспериментальная конвертация поддерживает только PNG → JPG."
+						translate("experimental_conversion_supports_png_jpg")
 					)
 
 				stem = posixpath.splitext(picture.name)[0] + "_converted"
@@ -397,32 +413,37 @@ def commit_document(
 
 				if info.filename in replacements:
 					output_archive.writestr(target_info, replacements[info.filename])
-					log(f"Заменено одобренное изображение: {info.filename}")
+					log(translate("replaced_approved_image_0").format(info.filename))
 				elif info.filename in patches:
 					output_archive.writestr(target_info, patches[info.filename])
-					log(f"Обновлены служебные данные конвертации: {info.filename}")
+					log(
+						translate("updated_conversion_metadata_0").format(info.filename)
+					)
 				else:
-					with source_archive.open(info) as reader, output_archive.open(
-						target_info, "w"
-					) as writer:
+					with (
+						source_archive.open(info) as reader,
+						output_archive.open(target_info, "w") as writer,
+					):
 						shutil.copyfileobj(reader, writer)
 
-					log(f"Без изменений: {info.filename}")
+					log(translate("unchanged_0").format(info.filename))
 
-		log("Проверка CRC всех частей итогового DOCX…")
+		log(translate("checking_crc_of_all_parts"))
 
 		with ZipFile(temporary) as check:
 			damaged_entry = check.testzip()
 
 			if damaged_entry:
-				raise ValueError(f"Ошибка проверки результата: {damaged_entry}")
+				raise ValueError(
+					translate("result_verification_failed_0").format(damaged_entry)
+				)
 
 		with temporary.open("rb") as reader, output.open("xb") as writer:
 			created = True
 
 			shutil.copyfileobj(reader, writer)
 
-		log(f"DOCX проверен и сохранён: {output}")
+		log(translate("docx_verified_and_saved_0").format(output))
 	except Exception:
 		if created:
 			output.unlink(missing_ok=True)
@@ -435,7 +456,11 @@ def commit_document(
 
 
 def size_text(size: int) -> str:
-	return f"{size / 1024:.1f} КБ" if size < 1024 ** 2 else f"{size / 1024 ** 2:.2f} МБ"
+	return (
+		translate("0_1f_kb").format(size / 1024)
+		if size < 1024 ** 2
+		else translate("0_2f_mb").format(size / 1024 ** 2)
+	)
 
 
 def get_app_class():
@@ -489,43 +514,46 @@ def get_app_class():
 			self.photos = [None, None]
 			self.zoom_job = None
 
-			root.title("Сжатие изображений в Word · 2.2")
+			root.title(translate("word_image_compressor_2_2"))
 			root.geometry("1200x900")
 			root.minsize(1000, 740)
 			root.protocol("WM_DELETE_WINDOW", self.close)
-			self.path = tk.StringVar(value="Выберите документ Word (.docx)")
+			self.path = tk.StringVar(value=translate("choose_a_word_document_docx"))
 			self.backup_status = tk.StringVar(
-				value="Резервная копия будет создана перед обработкой"
+				value=translate("a_backup_will_be_created")
 			)
-			self.status = tk.StringVar(
-				value="Выберите файл, затем отметьте изображения для сжатия."
-			)
+			self.status = tk.StringVar(value=translate("choose_a_file_then_check"))
 			self.query = tk.StringVar()
-			self.kind = tk.StringVar(value="Все форматы")
-			self.state = tk.StringVar(value="Все результаты")
+			self.kind = tk.StringVar(value=translate("all_formats"))
+			self.state = tk.StringVar(value=translate("all_results"))
 			self.minimum = tk.StringVar(value="0")
-			self.profile = tk.StringVar(value="Среднее")
+			self.profile = tk.StringVar(value=translate("medium"))
 			self.quality = tk.DoubleVar(value=75)
 			self.quality_label = tk.StringVar(value="75 / 95")
 			self.png_level = tk.IntVar(value=9)
-			self.png_mode = tk.StringVar(value="Без потерь")
+			self.png_mode = tk.StringVar(value=translate("lossless"))
 			self.convert_png = tk.BooleanVar(value=False)
 			self.jpeg_background = tk.StringVar(value="#ffffff")
-			self.edge = tk.StringVar(value="Не уменьшать")
-			self.zooms = [tk.StringVar(value="Вписать"), tk.StringVar(value="Вписать")]
+			self.edge = tk.StringVar(value=translate("do_not_resize"))
+			self.zooms = [
+				tk.StringVar(value=translate("fit")),
+				tk.StringVar(value=translate("fit")),
+			]
 			self.sync = tk.BooleanVar(value=True)
 			self.compensate_zoom = tk.BooleanVar(value=False)
 			self.regular_zoom_step = tk.BooleanVar(value=False)
 			self.limit_preview = tk.BooleanVar(value=True)
-			self.memory_info = tk.StringVar(value="Память: —")
+			self.memory_info = tk.StringVar(value=translate("memory"))
 			self.process = psutil.Process()
 			self.preview_info = [tk.StringVar(value="—"), tk.StringVar(value="—")]
 			self.preview_title = tk.StringVar(
-				value="Выберите изображение для сравнения"
+				value=translate("choose_an_image_to_compare")
 			)
-			self.decision = tk.StringVar(value="Результат можно одобрить после сжатия.")
-			self.selection_info = tk.StringVar(value="Выбрано для обработки: 0")
-			self.summary = tk.StringVar(value="Одобрено 0 из 0")
+			self.decision = tk.StringVar(value=translate("the_result_can_be_approved"))
+			self.selection_info = tk.StringVar(
+				value=translate("selected_for_processing_0")
+			)
+			self.summary = tk.StringVar(value=translate("approved_0_of_0"))
 			style = ttk.Style(root)
 			outer = ttk.Frame(root, padding=12)
 
@@ -542,7 +570,7 @@ def get_app_class():
 			for var in (self.query, self.kind, self.state, self.minimum):
 				var.trace_add("write", lambda *_: self.refresh())
 
-			self.emit("Программа запущена. Версия 2.2. Журнал: " + str(self.log_path))
+			self.emit(translate("program_started_version_2_2") + str(self.log_path))
 			root.report_callback_exception = self.callback_error
 
 			root.bind("<Configure>", self.resize_labels, add="+")
@@ -563,7 +591,7 @@ def get_app_class():
 
 			self.backup_label.grid(row=0, column=1, sticky="e", padx=(8, 0))
 			self.open_button = ctk.CTkButton(
-				bar, text="Выбрать Word-файл…", command=self.open_file
+				bar, text=translate("choose_word_file"), command=self.open_file
 			)
 
 			self.open_button.grid(row=0, column=2, padx=(8, 0), sticky="e")
@@ -572,7 +600,9 @@ def get_app_class():
 
 			filters.grid(row=1, column=0, sticky="ew")
 			filters.columnconfigure(1, weight=1)
-			ttk.Label(filters, text="Найти:").grid(row=0, column=0, padx=(0, 6))
+			ttk.Label(filters, text=translate("find")).grid(
+				row=0, column=0, padx=(0, 6)
+			)
 			self.search_entry = ctk.CTkEntry(
 				filters, textvariable=self.query, width=160
 			)
@@ -581,7 +611,7 @@ def get_app_class():
 			self.kind_combo = ttk.Combobox(
 				filters,
 				textvariable=self.kind,
-				values=["Все форматы", "JPG", "PNG"],
+				values=[translate("all_formats"), "JPG", "PNG"],
 				state="readonly",
 				width=12,
 			)
@@ -591,17 +621,19 @@ def get_app_class():
 				filters,
 				textvariable=self.state,
 				values=[
-					"Все результаты",
-					"Нужна проверка",
-					"Одобрены",
-					"Оставлен оригинал",
-					"Без результата",
-					"Ошибки",
+					translate("all_results"),
+					translate("needs_review"),
+					translate("approved_2"),
+					translate("original_kept"),
+					translate("no_result"),
+					translate("errors"),
 				],
 				state="readonly",
 				width=20,
 			).grid(row=0, column=3, padx=(0, 10))
-			ttk.Label(filters, text="От КБ:").grid(row=0, column=4, padx=(0, 5))
+			ttk.Label(filters, text=translate("from_kb")).grid(
+				row=0, column=4, padx=(0, 5)
+			)
 			ctk.CTkEntry(filters, textvariable=self.minimum, width=65).grid(
 				row=0, column=5
 			)
@@ -621,7 +653,17 @@ def get_app_class():
 				table, columns=columns, show="headings", selectmode="browse", height=7
 			)
 			self.headings = dict(
-				zip(columns, ["☐", "Изображение", "До", "После", "Экономия", "Решение"])
+				zip(
+					columns,
+					[
+						"☐",
+						translate("image"),
+						translate("before"),
+						translate("after"),
+						translate("savings"),
+						translate("decision"),
+					],
+				)
 			)
 
 			for key, width in zip(columns, [48, 280, 100, 100, 95, 190]):
@@ -691,14 +733,14 @@ def get_app_class():
 			self.preview_label.grid(row=0, column=0, sticky="ew")
 			ctk.CTkCheckBox(
 				compare_bar,
-				text="Общий",
+				text=translate("linked"),
 				variable=self.sync,
 				width=70,
 				command=self.sync_changed,
 			).grid(row=0, column=1, padx=(4, 0))
 			ctk.CTkCheckBox(
 				compare_bar,
-				text="Компенсация",
+				text=translate("compensate"),
 				variable=self.compensate_zoom,
 				width=105,
 				command=lambda: self.preview(preserve=True),
@@ -706,37 +748,53 @@ def get_app_class():
 			ttk.Label(compare_bar, textvariable=self.memory_info).grid(
 				row=0, column=3, padx=(6, 0)
 			)
-			options_button = ttk.Menubutton(compare_bar, text="Просмотр ▾", width=9)
+			options_button = ttk.Menubutton(
+				compare_bar, text=translate("view"), width=9
+			)
 
 			options_button.grid(row=0, column=4, padx=(6, 0))
 			options_menu = tk.Menu(options_button, tearoff=False)
 
 			options_menu.add_checkbutton(
-				label="Шаг колеса ×1,2", variable=self.regular_zoom_step
+				label=translate("wheel_step_1_2"), variable=self.regular_zoom_step
 			)
 			options_menu.add_checkbutton(
-				label="Лимит 40 Мп",
+				label=translate("40_mp_limit"),
 				variable=self.limit_preview,
 				command=lambda: self.preview(preserve=True),
 			)
 			options_menu.add_separator()
 			options_menu.add_command(
-				label="Справка по выбору",
+				label=translate("selection_help"),
 				command=lambda: messagebox.showinfo(
-					"Выбор изображений",
-					"Флажки — для сжатия. Нажмите строку для сравнения. Пробел"
-					" переключает флажок; Ctrl+A отмечает видимые строки, Shift"
-					" выбирает диапазон.",
+					translate("selecting_images"),
+					translate("checkboxes_select_images_for_compression"),
 				),
 			)
+			options_menu.add_separator()
+			language_menu = tk.Menu(options_menu, tearoff=False)
+			self.language_choice = tk.StringVar(value=LANGUAGE)
+
+			for language, label in (("ru", "Русский"), ("en", "English")):
+				language_menu.add_radiobutton(
+					label=label,
+					value=language,
+					variable=self.language_choice,
+					command=lambda selected=language: self.change_language(selected),
+				)
+
+			options_menu.add_cascade(label="Language / Язык", menu=language_menu)
 			options_button.configure(menu=options_menu)
 			self.table_button = ctk.CTkButton(
-				compare_bar, text="Список ▴", width=70, command=self.toggle_table
+				compare_bar, text=translate("list"), width=70, command=self.toggle_table
 			)
 
 			self.table_button.grid(row=0, column=5, padx=(6, 0))
 			self.settings_button = ctk.CTkButton(
-				compare_bar, text="Настройки ▸", width=90, command=self.toggle_settings
+				compare_bar,
+				text=translate("settings"),
+				width=90,
+				command=self.toggle_settings,
 			)
 
 			self.settings_button.grid(row=0, column=6, padx=(6, 0))
@@ -746,7 +804,7 @@ def get_app_class():
 			previews.rowconfigure(0, weight=1)
 			self.canvases = []
 
-			for col, title in enumerate(["Оригинал", "Результат"]):
+			for col, title in enumerate([translate("original"), translate("result")]):
 				frame = ttk.Frame(previews, padding=3, relief="groove", borderwidth=1)
 
 				frame.grid(
@@ -852,7 +910,7 @@ def get_app_class():
 			decision_buttons.pack(fill="x")
 			self.yes_button = ctk.CTkButton(
 				decision_buttons,
-				text="✓ Одобрить результат",
+				text=translate("approve_result"),
 				width=170,
 				command=lambda: self.approve(True),
 			)
@@ -860,23 +918,26 @@ def get_app_class():
 			self.yes_button.pack(side="left")
 			self.no_button = ctk.CTkButton(
 				decision_buttons,
-				text="Оставить оригинал",
+				text=translate("keep_original"),
 				width=160,
 				command=lambda: self.approve(False),
 			)
 
 			self.no_button.pack(side="left", padx=6)
-			self.bulk_button = ttk.Menubutton(decision_buttons, text="Для отмеченных ▾")
+			self.bulk_button = ttk.Menubutton(
+				decision_buttons, text=translate("for_checked")
+			)
 
 			self.bulk_button.pack(side="right")
 			self.bulk_menu = tk.Menu(self.bulk_button, tearoff=False)
 
 			self.bulk_menu.add_command(
-				label="Одобрить подходящие результаты",
+				label=translate("approve_suitable_results"),
 				command=lambda: self.approve_checked(True),
 			)
 			self.bulk_menu.add_command(
-				label="Оставить оригиналы", command=lambda: self.approve_checked(False)
+				label=translate("keep_originals"),
+				command=lambda: self.approve_checked(False),
 			)
 			self.bulk_button.configure(menu=self.bulk_menu)
 
@@ -910,11 +971,13 @@ def get_app_class():
 				self.update_settings_scrollregion()
 
 			self.settings_canvas.bind("<Configure>", resize_settings)
-			ttk.Label(settings, text="Настройки сжатия").pack(anchor="w", pady=(0, 5))
+			ttk.Label(settings, text=translate("compression_settings")).pack(
+				anchor="w", pady=(0, 5)
+			)
 			quality_bar = ttk.Frame(settings)
 
 			quality_bar.pack(fill="x")
-			ttk.Label(quality_bar, text="Качество JPG").pack(side="left")
+			ttk.Label(quality_bar, text=translate("jpg_quality")).pack(side="left")
 			ttk.Label(quality_bar, textvariable=self.quality_label).pack(side="right")
 			self.control(
 				ctk.CTkSlider(
@@ -925,7 +988,7 @@ def get_app_class():
 					command=self.quality_changed,
 				)
 			).pack(fill="x", pady=(4, 0))
-			ttk.Label(settings, text="Меньше файл ↔ выше качество").pack(
+			ttk.Label(settings, text=translate("smaller_file_higher_quality")).pack(
 				anchor="w", pady=(0, 6)
 			)
 			preset = self.control(
@@ -940,21 +1003,21 @@ def get_app_class():
 
 			preset.pack(fill="x", pady=(0, 5))
 			preset.bind("<<ComboboxSelected>>", lambda _: self.use_preset())
-			ttk.Label(settings, text="Максимальная сторона").pack(
+			ttk.Label(settings, text=translate("maximum_edge")).pack(
 				anchor="w", pady=(0, 5)
 			)
 			self.control(
 				ttk.Combobox(
 					settings,
 					textvariable=self.edge,
-					values=["Не уменьшать", "2560", "1920", "1280", "960"],
+					values=[translate("do_not_resize"), "2560", "1920", "1280", "960"],
 					state="readonly",
 				),
 				"readonly",
 			).pack(fill="x", pady=(0, 4))
-			png = self.collapsible(settings, "Настройки PNG")
+			png = self.collapsible(settings, translate("png_settings"))
 
-			ttk.Label(png, text="Уровень без потерь (0–9)").pack(
+			ttk.Label(png, text=translate("lossless_level_0_9")).pack(
 				anchor="w", pady=(0, 4)
 			)
 			level = self.control(
@@ -969,7 +1032,7 @@ def get_app_class():
 
 			level.pack(fill="x", pady=(0, 4))
 			self.png_controls.append(level)
-			ttk.Label(png, text="Цвета").pack(anchor="w", pady=(0, 4))
+			ttk.Label(png, text=translate("colors")).pack(anchor="w", pady=(0, 4))
 			mode = self.control(
 				ttk.Combobox(
 					png,
@@ -983,14 +1046,16 @@ def get_app_class():
 			mode.pack(fill="x")
 			self.png_controls.append(mode)
 			ttk.Label(
-				png, text="Уменьшение палитры меняет цвета с потерями.", wraplength=235
+				png,
+				text=translate("palette_reduction_changes_colors_with"),
+				wraplength=235,
 			).pack(anchor="w", pady=(6, 0))
-			experimental = self.collapsible(settings, "Экспериментальные")
+			experimental = self.collapsible(settings, translate("experimental"))
 
 			self.control(
 				ctk.CTkCheckBox(
 					experimental,
-					text="PNG → JPG (с потерями)",
+					text=translate("png_jpg_lossy"),
 					variable=self.convert_png,
 					command=self.update_actions,
 				)
@@ -998,7 +1063,7 @@ def get_app_class():
 			self.background_button = self.control(
 				ctk.CTkButton(
 					experimental,
-					text="Фон прозрачности…",
+					text=translate("transparency_background"),
 					command=self.choose_background,
 				)
 			)
@@ -1007,12 +1072,12 @@ def get_app_class():
 			ttk.Label(experimental, textvariable=self.jpeg_background).pack(anchor="w")
 			ttk.Label(
 				experimental,
-				text="Качество — слайдер JPG. Уровень и палитра PNG не применяются.",
+				text=translate("quality_uses_the_jpg_slider"),
 				wraplength=235,
 			).pack(anchor="w", pady=(6, 0))
 			ttk.Label(
 				settings,
-				text="Настройки применятся при следующем сжатии.",
+				text=translate("settings_apply_on_the_next"),
 				wraplength=235,
 			).pack(anchor="w", pady=(8, 0))
 			self.bind_settings_wheel(self.settings_canvas)
@@ -1028,13 +1093,13 @@ def get_app_class():
 				selection_space, textvariable=self.selection_info, wraplength=255
 			).pack(anchor="w")
 			self.compress_button = ctk.CTkButton(
-				processing, text="Сжать выбранные · 0", command=self.compress
+				processing, text=translate("compress_selected_0"), command=self.compress
 			)
 
 			self.compress_button.pack(fill="x")
 			ttk.Label(
 				processing,
-				text="Повторное сжатие сбросит их одобрение.",
+				text=translate("recompression_will_reset_their_approval"),
 				wraplength=255,
 			).pack(anchor="w", pady=(5, 0))
 
@@ -1059,13 +1124,13 @@ def get_app_class():
 				row=1, column=1, padx=(8, 0)
 			)
 			self.log_button = ctk.CTkButton(
-				status_bar, text="Журнал ▾", width=90, command=self.toggle_log
+				status_bar, text=translate("log_3"), width=90, command=self.toggle_log
 			)
 
 			self.log_button.grid(row=1, column=2, padx=(8, 0))
 			self.commit_button = ctk.CTkButton(
 				status_bar,
-				text="Сохранить копию · 0 изменений",
+				text=translate("save_copy_0_changes"),
 				width=240,
 				command=self.commit,
 			)
@@ -1076,11 +1141,11 @@ def get_app_class():
 			self.logs_frame.columnconfigure(0, weight=1)
 			ttk.Label(
 				self.logs_frame,
-				text=f"Автоматический журнал: {self.log_path}",
+				text=translate("automatic_log_0").format(self.log_path),
 				wraplength=900,
 			).grid(row=0, column=0, sticky="w")
 			ctk.CTkButton(
-				self.logs_frame, text="Сохранить журнал как…", command=self.save_log
+				self.logs_frame, text=translate("save_log_as"), command=self.save_log
 			).grid(row=0, column=1, sticky="e", padx=(8, 0))
 			from tkinter.scrolledtext import ScrolledText
 
@@ -1095,23 +1160,42 @@ def get_app_class():
 
 			return widget
 
+		def change_language(self, language):
+			try:
+				save_language(language)
+			except OSError as exc:
+				self.language_choice.set(LANGUAGE)
+				messagebox.showerror(
+					translate("language_settings"),
+					translate("language_save_error").format(exc),
+				)
+
+				return
+
+			if language != LANGUAGE:
+				messagebox.showinfo(
+					translate("language_settings"), translate("language_restart")
+				)
+
 		def update_memory(self):
 			try:
 				self.memory_info.set(
-					f"Память: {size_text(self.process.memory_info().rss)}"
+					translate("memory_0").format(
+						size_text(self.process.memory_info().rss)
+					)
 				)
 			except (psutil.Error, OSError):
-				self.memory_info.set("Память: —")
+				self.memory_info.set(translate("memory"))
 
 			self.root.after(2000, self.update_memory)
 
 		def toggle_settings(self):
 			if self.sidebar.winfo_manager():
 				self.sidebar.grid_remove()
-				self.settings_button.configure(text="Настройки ◂")
+				self.settings_button.configure(text=translate("settings_2"))
 			else:
 				self.sidebar.grid()
-				self.settings_button.configure(text="Настройки ▸")
+				self.settings_button.configure(text=translate("settings"))
 
 		def toggle_table(self):
 			if str(self.table) in self.main_split.panes():
@@ -1119,12 +1203,12 @@ def get_app_class():
 
 				self.main_split.forget(self.table)
 				self.filters.grid_remove()
-				self.table_button.configure(text="Список ▾")
+				self.table_button.configure(text=translate("list_2"))
 				self.canvases[0].focus_set()
 			else:
 				self.filters.grid()
 				self.main_split.insert(0, self.table, weight=1)
-				self.table_button.configure(text="Список ▴")
+				self.table_button.configure(text=translate("list"))
 				self.root.after_idle(self.restore_table_sash)
 
 		def restore_table_sash(self):
@@ -1214,16 +1298,19 @@ def get_app_class():
 
 			self.quality_label.set(f"{quality} / 95")
 			self.profile.set(
-				next((name for name, q in PROFILES.items() if q == quality), "Вручную")
+				next(
+					(name for name, q in PROFILES.items() if q == quality),
+					translate("custom"),
+				)
 			)
 
 		def toggle_log(self):
 			if self.logs_frame.winfo_manager():
 				self.logs_frame.grid_remove()
-				self.log_button.configure(text="Журнал ▾")
+				self.log_button.configure(text=translate("log_3"))
 			else:
 				self.logs_frame.grid(row=4, column=0, sticky="ew")
-				self.log_button.configure(text="Журнал ▴")
+				self.log_button.configure(text=translate("log_2"))
 
 		def current_picture(self):
 			if self.current is not None and 0 <= self.current < len(self.pictures):
@@ -1242,17 +1329,19 @@ def get_app_class():
 			picture = self.pictures[index]
 
 			if picture.approved:
-				return "✓ Одобрено"
+				return translate("approved_3")
 
 			if index in self.kept:
-				return "Оставлен оригинал"
+				return translate("original_kept")
 
-			if picture.note.startswith("Ошибка:"):
-				return "Ошибка сжатия"
+			if picture.note.startswith(translate("error_2")):
+				return translate("compression_error")
 
 			if picture.result is not None:
 				return (
-					"Проверить" if self.can_approve(picture) else "Размер не уменьшился"
+					translate("review")
+					if self.can_approve(picture)
+					else translate("size_did_not_decrease")
 				)
 
 			return picture.note
@@ -1261,13 +1350,18 @@ def get_app_class():
 			checked = self.checked.intersection(range(len(self.pictures)))
 			visible = {int(row) for row in self.tree.get_children()}
 			hidden_count = len(checked - visible)
-			hidden_text = f" (скрыто фильтром: {hidden_count})" if hidden_count else ""
+			hidden_text = (
+				translate("hidden_by_filter_0").format(hidden_count)
+				if hidden_count
+				else ""
+			)
 
 			self.selection_info.set(
-				f"Выбрано для обработки: {len(checked)}" + hidden_text
+				translate("selected_for_processing_0_2").format(len(checked))
+				+ hidden_text
 			)
 			self.compress_button.configure(
-				text=f"Сжать выбранные · {len(checked)}",
+				text=translate("compress_selected_0_2").format(len(checked)),
 				state="normal" if checked and not self.busy else "disabled",
 			)
 
@@ -1281,20 +1375,23 @@ def get_app_class():
 			)
 
 			self.summary.set(
-				f"Одобрено {len(approved)} из {len(self.pictures)} · экономия"
-				f": {size_text(savings)}"
+				translate("approved_0_of_1_saved").format(
+					len(approved), len(self.pictures), size_text(savings)
+				)
 			)
 			count = len(approved)
 
-			if count % 10 == 1 and count % 100 != 11:
-				noun = "изменение"
+			if LANGUAGE == "en":
+				noun = translate("change") if count == 1 else translate("changes")
+			elif count % 10 == 1 and count % 100 != 11:
+				noun = translate("change")
 			elif count % 10 in {2, 3, 4} and count % 100 not in {12, 13, 14}:
-				noun = "изменения"
+				noun = translate("changes_2")
 			else:
-				noun = "изменений"
+				noun = translate("changes")
 
 			self.commit_button.configure(
-				text=f"Сохранить копию · {count} {noun}",
+				text=translate("save_copy_0_1").format(count, noun),
 				state="normal" if count and not self.busy else "disabled",
 			)
 
@@ -1319,24 +1416,19 @@ def get_app_class():
 			self.open_button.configure(state="disabled" if self.busy else "normal")
 
 			if picture is None:
-				decision = "Выберите строку для сравнения и решения по результату."
+				decision = translate("select_a_row_to_compare")
 			elif picture.approved:
-				decision = "✓ Одобрен — в отдельный DOCX попадёт результат."
+				decision = translate("approved_the_separate_docx_will")
 			elif self.current in self.kept:
-				decision = "Оставлен оригинал — результат не попадёт в файл."
-			elif picture.note.startswith("Ошибка:"):
+				decision = translate("original_kept_the_result_will")
+			elif picture.note.startswith(translate("error_2")):
 				decision = picture.note
 			elif picture.result is None:
-				decision = (
-					"Результата пока нет. Отметьте изображение флажком и нажмите «Сжать"
-					" выбранные»."
-				)
+				decision = translate("no_result_yet_check_an")
 			elif not self.can_approve(picture):
-				decision = "Размер не уменьшился — при сохранении останется оригинал."
+				decision = translate("size_did_not_decrease_the")
 			else:
-				decision = (
-					"Результат ещё не одобрен — при сохранении останется оригинал."
-				)
+				decision = translate("result_not_yet_approved_the")
 
 			self.decision.set(decision)
 
@@ -1481,10 +1573,7 @@ def get_app_class():
 					self.set_approved(index, value)
 
 			self.refresh()
-			self.status.set(
-				"Решение применено к отмеченным изображениям; одобряются только"
-				" уменьшенные результаты."
-			)
+			self.status.set(translate("decision_applied_to_checked_images"))
 
 		def use_preset(self):
 			value = PROFILES.get(self.profile.get(), round(self.quality.get()))
@@ -1497,7 +1586,7 @@ def get_app_class():
 
 			color = colorchooser.askcolor(
 				color=self.jpeg_background.get(),
-				title="Фон для прозрачных областей PNG → JPG",
+				title=translate("background_for_transparent_png_jpg"),
 			)[1]
 
 			if color:
@@ -1549,7 +1638,7 @@ def get_app_class():
 		def step_zoom(self, index, direction, anchor=None, regular=False):
 			value = self.zooms[index].get()
 
-			if value == "Вписать":
+			if value == translate("fit"):
 				canvas = self.canvases[index]
 				value = f"{getattr(canvas, 'scale_percent', 100):.0f}%"
 
@@ -1603,27 +1692,30 @@ def get_app_class():
 
 		def emit(self, message, level=logging.INFO):
 			self.logger.log(level, message)
-			self.events.put((
-				"log",
-				f"{datetime.now():%H:%M:%S} [{logging.getLevelName(level)}] {message}",
-				None,
-			))
+			self.events.put(
+				(
+					"log",
+					f"{datetime.now():%H:%M:%S} [{logging.getLevelName(level)}] {message}",
+					None,
+				)
+			)
 
 		def callback_error(self, kind, value, tb):
 			self.emit(
-				"Ошибка интерфейса:\n"
+				translate("interface_error_2")
 				+ "".join(traceback.format_exception(kind, value, tb)),
 				logging.ERROR,
 			)
 			messagebox.showerror(
-				"Ошибка интерфейса", f"{value}\nПодробности в журнале операций."
+				translate("interface_error"),
+				translate("0_see_the_operation_log").format(value),
 			)
 
 		def save_log(self):
 			filename = filedialog.asksaveasfilename(
-				title="Сохранить журнал",
+				title=translate("save_log"),
 				defaultextension=".log",
-				filetypes=[("Журнал", "*.log"), ("Текст", "*.txt")],
+				filetypes=[(translate("log"), "*.log"), (translate("text"), "*.txt")],
 			)
 
 			if not filename:
@@ -1633,19 +1725,20 @@ def get_app_class():
 				output = Path(filename)
 
 				if output.suffix.lower() not in {".log", ".txt"}:
-					raise ValueError("Используйте расширение .log или .txt.")
+					raise ValueError(translate("use_the_log_or_txt"))
 
 				for handler in self.logger.handlers:
 					handler.flush()
 
-				with self.log_path.open("rb") as log_file, output.open(
-					"xb"
-				) as output_file:
+				with (
+					self.log_path.open("rb") as log_file,
+					output.open("xb") as output_file,
+				):
 					shutil.copyfileobj(log_file, output_file)
 
-				self.emit(f"Копия журнала сохранена: {output}")
+				self.emit(translate("log_copy_saved_0").format(output))
 			except Exception as exc:
-				messagebox.showerror("Журнал", str(exc))
+				messagebox.showerror(translate("log"), str(exc))
 
 		def run(self, work, done, total=None, before_work=None):
 			if self.busy:
@@ -1701,6 +1794,7 @@ def get_app_class():
 
 				if changed_indices:
 					update_preview = self.current in changed_indices
+
 					self.refresh(update_preview=update_preview)
 					changed_indices.clear()
 
@@ -1720,18 +1814,20 @@ def get_app_class():
 					picture.approved = False
 					picture.result = data
 					picture.note = (
-						("Ошибка: " + error)
+						(translate("error_3") + error)
 						if error
 						else (
-							"Готово; проверьте"
+							translate("done_review")
 							if len(data) < len(picture.original)
-							else "Размер не уменьшился"
+							else translate("size_did_not_decrease")
 						)
 					)
 
 					self.progress.configure(value=completed)
 					self.status.set(
-						f"Обработано {completed}/{total}: {Path(picture.name).name}"
+						translate("processed_0_1_2").format(
+							completed, total, Path(picture.name).name
+						)
 					)
 					changed_indices.add(i)
 					continue
@@ -1743,8 +1839,8 @@ def get_app_class():
 				self.progress.grid_remove()
 
 				if error:
-					self.status.set("Операция не выполнена. Исходный файл не изменён.")
-					messagebox.showerror("Ошибка", error)
+					self.status.set(translate("operation_failed_the_original_file"))
+					messagebox.showerror(translate("error"), error)
 				else:
 					done(result)
 
@@ -1760,8 +1856,8 @@ def get_app_class():
 				picture.result is not None for picture in self.pictures
 			):
 				if not messagebox.askyesno(
-					"Открыть другой файл?",
-					"Несохранённые результаты сжатия будут закрыты. Продолжить?",
+					translate("open_another_file"),
+					translate("unsaved_compression_results_will_be"),
 				):
 					return
 
@@ -1774,20 +1870,19 @@ def get_app_class():
 
 			if source.suffix.lower() != ".docx":
 				messagebox.showerror(
-					"Формат",
-					"Поддерживается .docx. Старый .doc сначала сохраните из Word как"
-					" .docx.",
+					translate("format"),
+					translate("only_docx_is_supported_first"),
 				)
 
 				return
 
-			self.status.set("Создание отдельной резервной копии и чтение изображений…")
-			self.emit(f"Открытие документа: {source}")
+			self.status.set(translate("creating_a_separate_backup_and"))
+			self.emit(translate("opening_document_0").format(source))
 
 			def work():
 				backup = make_backup(source)
 
-				self.emit(f"Резервная копия создана: {backup}")
+				self.emit(translate("backup_created_0").format(backup))
 
 				return backup, inspect_document(backup, self.emit)
 
@@ -1805,27 +1900,29 @@ def get_app_class():
 				self.path.set(
 					f"{source.name} · {size_text(self.backup.stat().st_size)}"
 				)
-				self.backup_status.set("✓ Резервная копия создана в папке backups")
-				self.open_button.configure(text="Выбрать другой файл…")
+				self.backup_status.set(translate("backup_created_in_the_backups"))
+				self.open_button.configure(text=translate("choose_another_file"))
 				self.query.set("")
 				self.minimum.set("0")
-				self.kind.set("Все форматы")
-				self.state.set("Все результаты")
+				self.kind.set(translate("all_formats"))
+				self.state.set(translate("all_results"))
 				self.refresh()
 				self.preview()
 				self.status.set(
-					f"Изображений JPG/PNG: {len(self.pictures)}. Резервная копия:"
-					f" {self.backup}"
+					translate("jpg_png_images_0_backup").format(
+						len(self.pictures), self.backup
+					)
 				)
 				self.emit(
-					f"Документ загружен. Доступных изображений: {len(self.pictures)}"
+					translate("document_loaded_available_images_0").format(
+						len(self.pictures)
+					)
 				)
 
 				if not self.pictures:
 					messagebox.showinfo(
-						"Изображения",
-						"Доступных JPG/PNG нет. Другие форматы, анимация и повреждённые"
-						" картинки пропускаются.",
+						translate("images"),
+						translate("no_jpg_png_images_found"),
 					)
 
 			self.run(work, done)
@@ -1844,26 +1941,33 @@ def get_app_class():
 			return (
 				self.query.get().lower() in picture.name.lower()
 				and (
-					self.kind.get() == "Все форматы"
-					or picture.format == (
-						"JPEG" if self.kind.get() == "JPG" else self.kind.get()
-					)
+					self.kind.get() == translate("all_formats")
+					or picture.format
+					== ("JPEG" if self.kind.get() == "JPG" else self.kind.get())
 				)
 				and len(picture.original) >= minimum
 				and (
-					self.state.get() == "Все результаты"
-					or (self.state.get() == "Одобрены" and picture.approved)
+					self.state.get() == translate("all_results")
 					or (
-						self.state.get() == "Нужна проверка"
+						self.state.get() == translate("approved_2") and picture.approved
+					)
+					or (
+						self.state.get() == translate("needs_review")
 						and picture.result is not None
 						and not picture.approved
 						and index not in self.kept
 					)
-					or (self.state.get() == "Оставлен оригинал" and index in self.kept)
-					or (self.state.get() == "Без результата" and picture.result is None)
 					or (
-						self.state.get() == "Ошибки"
-						and picture.note.startswith("Ошибка:")
+						self.state.get() == translate("original_kept")
+						and index in self.kept
+					)
+					or (
+						self.state.get() == translate("no_result")
+						and picture.result is None
+					)
+					or (
+						self.state.get() == translate("errors")
+						and picture.note.startswith(translate("error_2"))
 					)
 				)
 			)
@@ -1998,7 +2102,7 @@ def get_app_class():
 					self.kept.add(index)
 					self.dirty = True
 
-					self.emit(f"Оставлен оригинал: {picture.name}")
+					self.emit(translate("kept_original_0").format(picture.name))
 			elif self.can_approve(picture):
 				picture.approved = True
 
@@ -2006,11 +2110,13 @@ def get_app_class():
 
 			if old != picture.approved:
 				self.dirty = True
-
-				self.emit(
-					f"{'Одобрено' if picture.approved else 'Одобрение снято'}:"
-					f" {picture.name}"
+				action = (
+					translate("approved")
+					if picture.approved
+					else translate("approval_removed")
 				)
+
+				self.emit(f"{action}: {picture.name}")
 
 		def approve(self, value):
 			if self.busy:
@@ -2044,10 +2150,7 @@ def get_app_class():
 
 			count = sum(picture.approved for picture in self.pictures)
 
-			self.status.set(
-				f"Одобрено: {count}. Одобрить можно только результаты, которые меньше"
-				" оригинала."
-			)
+			self.status.set(translate("approved_0_only_results_smaller").format(count))
 
 		def compress(self):
 			if self.busy:
@@ -2057,9 +2160,8 @@ def get_app_class():
 
 			if not indices:
 				messagebox.showinfo(
-					"Выбор",
-					"Отметьте флажками изображения для обработки. Нажатие строки"
-					" открывает сравнение.",
+					translate("selection"),
+					translate("check_images_for_processing_click"),
 				)
 
 				return
@@ -2069,18 +2171,29 @@ def get_app_class():
 			png_colors = PNG_MODES[self.png_mode.get()]
 			convert_png = self.convert_png.get()
 			background = self.jpeg_background.get()
-			edge = 0 if self.edge.get() == "Не уменьшать" else int(self.edge.get())
+			edge = (
+				0
+				if self.edge.get() == translate("do_not_resize")
+				else int(self.edge.get())
+			)
 
-			self.status.set(f"Сжатие выбранных изображений: {len(indices)}…")
-			self.emit(
-				f"Начато сжатие: {len(indices)} изображений; качество JPG={quality};"
-				f" PNG уровень={png_level}, цветов={png_colors or 'без ограничения'};"
-				f" макс. сторона={edge or 'без уменьшения'}"
+			self.status.set(
+				translate("compressing_selected_images_0").format(len(indices))
 			)
 			self.emit(
-				f"Эксперимент PNG → JPG: {'включён' if convert_png else 'выключен'};"
-				f" фон={background}. При конвертации настройки уровня и палитры PNG не"
-				" применяются."
+				translate("starting_compression_0_images_jpg").format(
+					len(indices),
+					quality,
+					png_level,
+					png_colors or translate("unlimited"),
+					edge or translate("no_resizing"),
+				)
+			)
+			self.emit(
+				translate("png_jpg_experiment_0_background").format(
+					translate("enabled") if convert_png else translate("disabled"),
+					background,
+				)
 			)
 			self.dirty = True
 
@@ -2089,12 +2202,14 @@ def get_app_class():
 
 				if picture.approved:
 					self.emit(
-						f"Сброшено одобрение перед повторной обработкой: {picture.name}"
+						translate("approval_reset_before_recompression_0").format(
+							picture.name
+						)
 					)
 
 				picture.approved = False
 				picture.result = None
-				picture.note = "В очереди"
+				picture.note = translate("queued")
 
 				self.kept.discard(i)
 
@@ -2106,9 +2221,15 @@ def get_app_class():
 					picture = self.pictures[i]
 
 					self.emit(
-						f"[{completed}/{len(indices)}] Сжатие {picture.name};"
-						f" {picture.format}; {picture.width}×{picture.height};"
-						f" {size_text(len(picture.original))}"
+						translate("0_1_compressing_2_3").format(
+							completed,
+							len(indices),
+							picture.name,
+							picture.format,
+							picture.width,
+							picture.height,
+							size_text(len(picture.original)),
+						)
 					)
 					began = time.perf_counter()
 
@@ -2129,18 +2250,25 @@ def get_app_class():
 						error = None
 
 						self.emit(
-							f"[{completed}/{len(indices)}] Готово: {picture.name};"
-							f" {size_text(len(picture.original))} →"
-							f" {size_text(len(data))}; {dimensions}; экономия"
-							f" {100 * (1-len(data)/len(picture.original)):.1f}%;"
-							f" {time.perf_counter()-began:.2f} с"
+							translate("0_1_done_2_3").format(
+								completed,
+								len(indices),
+								picture.name,
+								size_text(len(picture.original)),
+								size_text(len(data)),
+								dimensions,
+								100 * (1 - len(data) / len(picture.original)),
+								time.perf_counter() - began,
+							)
 						)
 					except Exception as exc:
 						errors += 1
 						data, error = None, str(exc)
 
 						self.emit(
-							f"Ошибка сжатия {picture.name}:\n{traceback.format_exc()}",
+							translate("compression_error_0_1").format(
+								picture.name, traceback.format_exc()
+							),
 							logging.ERROR,
 						)
 
@@ -2149,16 +2277,18 @@ def get_app_class():
 					)
 
 				self.emit(
-					f"Сжатие завершено. Изображений: {len(indices)}; ошибок: {errors};"
-					f" время: {time.perf_counter()-started:.2f} с"
+					translate("compression_complete_images_0_errors").format(
+						len(indices), errors, time.perf_counter() - started
+					)
 				)
 
 				return errors
 
 			def done(errors):
 				self.status.set(
-					f"Обработано: {len(indices)}; ошибок: {errors}. Сравните результаты"
-					" и отметьте подходящие. Подробности — в журнале."
+					translate("processed_0_errors_1_compare").format(
+						len(indices), errors
+					)
 				)
 
 			self.run(work, done, total=len(indices), before_work=self.refresh)
@@ -2170,12 +2300,14 @@ def get_app_class():
 				bounds = getattr(canvas, "preview_bounds", None)
 
 				if bounds:
-					centers.append((
-						(canvas.canvasx(canvas.winfo_width() / 2) - bounds[0])
-						/ max(1, bounds[2] - bounds[0]),
-						(canvas.canvasy(canvas.winfo_height() / 2) - bounds[1])
-						/ max(1, bounds[3] - bounds[1]),
-					))
+					centers.append(
+						(
+							(canvas.canvasx(canvas.winfo_width() / 2) - bounds[0])
+							/ max(1, bounds[2] - bounds[0]),
+							(canvas.canvasy(canvas.winfo_height() / 2) - bounds[1])
+							/ max(1, bounds[3] - bounds[1]),
+						)
+					)
 				else:
 					centers.append((0.5, 0.5))
 
@@ -2208,12 +2340,14 @@ def get_app_class():
 				self.photos = [None, None]
 
 				self.preview_title.set(
-					"Нет изображений по текущим фильтрам"
+					translate("no_images_match_the_current")
 					if self.pictures
-					else "Выберите изображение для сравнения"
+					else translate("choose_an_image_to_compare")
 				)
 
-				for title, var in zip(["До", "После"], self.preview_info):
+				for title, var in zip(
+					[translate("before"), translate("after")], self.preview_info
+				):
 					var.set(f"{title}: —")
 
 				self.preview_cache_key = None
@@ -2270,7 +2404,9 @@ def get_app_class():
 					zip(self.canvases, [picture.original, picture.result])
 				):
 					if data is None:
-						self.preview_info[index].set("После: ещё не обработано")
+						self.preview_info[index].set(
+							translate("after_not_processed_yet")
+						)
 						canvas.delete("all")
 						canvas.configure(
 							scrollregion=(
@@ -2289,20 +2425,19 @@ def get_app_class():
 						canvas.create_text(
 							canvas.winfo_width() / 2,
 							canvas.winfo_height() / 2,
-							text="Сначала нажмите «Сжать выбранные»",
+							text=translate("first_click_compress_selected"),
 							width=max(1, canvas.winfo_width() - 20),
 						)
 						continue
 
 					with Image.open(io.BytesIO(data)) as original:
-						resolution = (
-							f"{original.format} • {original.width}×{original.height}"
-							" пикс."
+						resolution = translate("0_1_2_px").format(
+							original.format, original.width, original.height
 						)
 
 					image = self.preview_cache[index]
 
-					if self.zooms[index].get() == "Вписать":
+					if self.zooms[index].get() == translate("fit"):
 						factor = (
 							shared_fit
 							if self.sync.get()
@@ -2322,8 +2457,12 @@ def get_app_class():
 					factor *= factors[index]
 
 					self.preview_info[index].set(
-						f"{'До' if index == 0 else 'После'}: {resolution} •"
-						f" {size_text(len(data))} • масштаб {factor*100:.1f}%"
+						translate("0_1_2_zoom_3").format(
+							translate("before") if index == 0 else translate("after"),
+							resolution,
+							size_text(len(data)),
+							factor * 100,
+						)
 					)
 					scaled_size = (
 						max(1, round(image.width * factor)),
@@ -2379,9 +2518,9 @@ def get_app_class():
 					)
 					self.render_preview_canvas(index)
 			except Exception as exc:
-				self.preview_title.set(f"Предпросмотр недоступен: {exc}")
+				self.preview_title.set(translate("preview_unavailable_0").format(exc))
 				self.emit(
-					"Ошибка предпросмотра:\n" + traceback.format_exc(), logging.ERROR
+					translate("preview_error") + traceback.format_exc(), logging.ERROR
 				)
 
 		def render_preview_canvas(self, index):
@@ -2416,7 +2555,7 @@ def get_app_class():
 				canvas.create_text(
 					15,
 					25,
-					text="Предпросмотр больше 40 Мп. Уменьшите размер окна.",
+					text=translate("preview_exceeds_40_mp_reduce"),
 					anchor="nw",
 					width=max(1, canvas.winfo_width() - 30),
 				)
@@ -2451,13 +2590,14 @@ def get_app_class():
 
 			if not approved:
 				messagebox.showinfo(
-					"Одобрение", "Сначала отметьте подходящие результаты сжатия."
+					translate("approval"),
+					translate("first_approve_suitable_compression_results"),
 				)
 
 				return
 
 			filename = filedialog.asksaveasfilename(
-				title=f"Сохранить DOCX: одобрено {approved} изображений",
+				title=translate("save_docx_0_images_approved").format(approved),
 				defaultextension=".docx",
 				initialdir=str(self.source.parent),
 				initialfile=self.source.stem + "_compressed.docx",
@@ -2469,14 +2609,15 @@ def get_app_class():
 
 			output = Path(filename)
 
-			self.status.set("Сохранение одобренных изменений и проверка DOCX…")
-			self.emit(f"Применение изменений: одобрено {approved}; результат: {output}")
+			self.status.set(translate("saving_approved_changes_and_checking"))
+			self.emit(
+				translate("applying_changes_0_approved_output").format(approved, output)
+			)
 
 			def done(count):
 				before, after = self.backup.stat().st_size, output.stat().st_size
-				summary = (
-					f"Заменено изображений: {count}. Файл: {size_text(before)} →"
-					f" {size_text(after)}."
+				summary = translate("images_replaced_0_file_1").format(
+					count, size_text(before), size_text(after)
 				)
 
 				self.status.set(summary + " " + str(output))
@@ -2484,9 +2625,9 @@ def get_app_class():
 				self.dirty = False
 
 				messagebox.showinfo(
-					"Сохранено",
+					translate("saved"),
 					summary
-					+ f"\n\nРезультат: {output}\n\nРезервная копия: {self.backup}",
+					+ translate("output_0_backup_1").format(output, self.backup),
 				)
 
 			self.run(
@@ -2499,7 +2640,7 @@ def get_app_class():
 		def close(self):
 			if self.busy:
 				messagebox.showinfo(
-					"Подождите", "Дождитесь завершения текущей операции."
+					translate("please_wait"), translate("please_wait_for_the_current")
 				)
 
 				return
@@ -2508,13 +2649,12 @@ def get_app_class():
 				picture.result is not None for picture in self.pictures
 			):
 				if not messagebox.askyesno(
-					"Закрыть программу?",
-					"Закрыть результаты сравнения? Уже сохранённые файлы останутся на"
-					" диске.",
+					translate("close_the_program"),
+					translate("close_the_comparison_results_already"),
 				):
 					return
 
-			self.emit("Программа закрыта.")
+			self.emit(translate("program_closed"))
 
 			for handler in self.logger.handlers:
 				handler.close()

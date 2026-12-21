@@ -7,6 +7,11 @@ import xml.etree.ElementTree as ET
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from PIL import Image
+import localization
+
+localization.LANGUAGE = "ru"
+localization.MESSAGES = localization.RUSSIAN
+
 from word_image_compressor import (
 	Picture,
 	inspect_document,
