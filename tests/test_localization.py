@@ -34,7 +34,7 @@ class LocalizationTests(unittest.TestCase):
 			with self.subTest(key=key):
 				self.assertEqual(fields(russian[key]), fields(english[key]))
 
-		source = Path(__file__).with_name("word_image_compressor.py")
+		source = Path(__file__).resolve().parent.parent / "word_image_compressor.py"
 		tree = ast.parse(source.read_text(encoding="utf-8"))
 		used_keys = {
 			node.args[0].value
