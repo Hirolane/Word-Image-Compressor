@@ -1026,12 +1026,12 @@ def get_app_class():
                                     (canvas.canvasy(canvas.winfo_height()/2) - bounds[1]) / max(1, bounds[3] - bounds[1])))
                 else:
                     centers.append((0.5, 0.5))
-            self.photos.clear()
-            for canvas in self.canvases:
-                canvas.delete("all")
-                canvas.configure(scrollregion=(0, 0, 1, 1))
             indices = self.selected()
             if not indices:
+                for canvas in self.canvases:
+                    canvas.delete("all")
+                    canvas.configure(scrollregion=(0, 0, 1, 1))
+                self.photos.clear()
                 self.preview_title.set("Нет изображений по текущим фильтрам" if self.pictures else "Выберите изображение для сравнения")
                 for title, var in zip(["До", "После"], self.preview_info):
                     var.set(f"{title}: —")
@@ -1040,7 +1040,6 @@ def get_app_class():
                 return
             p = self.pictures[indices[0]]
             self.preview_title.set(Path(p.name).name)
-            self.root.update_idletasks()
             try:
                 cache_key = (id(p.original), id(p.result))
                 if getattr(self, "preview_cache_key", None) != cache_key:
@@ -1061,9 +1060,12 @@ def get_app_class():
                 factors = (1.0, compensation)
                 shared_fit = min([1.0] + [min(fit_box[0]/(im.width * factor), fit_box[1]/(im.height * factor))
                                           for im, factor in zip(self.preview_cache, factors) if im is not None])
+                photos = [None, None]
                 for index, (canvas, data) in enumerate(zip(self.canvases, [p.original, p.result])):
                     if data is None:
                         self.preview_info[index].set("После: ещё не обработано")
+                        canvas.delete("all")
+                        canvas.configure(scrollregion=(0, 0, 1, 1))
                         canvas.create_text(20, 25, text="Сначала нажмите «Сжать выбранные»", anchor="nw")
                         continue
                     with Image.open(io.BytesIO(data)) as original:
@@ -1079,20 +1081,24 @@ def get_app_class():
                     self.preview_info[index].set(f"{'До' if index == 0 else 'После'}: {resolution} • {size_text(len(data))} • масштаб {factor*100:.1f}%")
                     target = (max(1, round(image.width * factor)), max(1, round(image.height * factor)))
                     if target[0] * target[1] > 40_000_000:
+                        canvas.delete("all")
+                        canvas.configure(scrollregion=(0, 0, 1, 1))
                         canvas.create_text(15, 25, text="Слишком большой предпросмотр. Уменьшите масштаб.", anchor="nw")
                         continue
                     image = image.resize(target, Image.Resampling.LANCZOS)
                     photo = ImageTk.PhotoImage(image)
-                    self.photos.append(photo)
+                    photos[index] = photo
                     region_width = max(canvas.winfo_width(), image.width + 12)
                     region_height = max(canvas.winfo_height(), image.height + 12)
                     x = (region_width - image.width) / 2
                     y = (region_height - image.height) / 2
+                    canvas.delete("all")
                     canvas.create_image(x, y, image=photo, anchor="nw", tags="preview_image")
                     canvas.configure(scrollregion=(0, 0, region_width, region_height))
                     center = centers[0 if self.sync.get() else index] if preserve else (0.5, 0.5)
                     canvas.xview_moveto(max(0, (x + center[0] * image.width - canvas.winfo_width() / 2) / region_width))
                     canvas.yview_moveto(max(0, (y + center[1] * image.height - canvas.winfo_height() / 2) / region_height))
+                self.photos = photos
             except Exception as exc:
                 self.preview_title.set(f"Предпросмотр недоступен: {exc}")
                 self.emit("Ошибка предпросмотра:\n" + traceback.format_exc(), logging.ERROR)
