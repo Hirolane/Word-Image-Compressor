@@ -343,6 +343,21 @@ def get_app_class():
             outer.columnconfigure(0, weight=1)
             outer.rowconfigure(2, weight=1)
 
+            self._build_document_controls(outer)
+            self._build_workspace(outer, style, root)
+            self._build_status_bar(outer)
+
+            for var in (self.query, self.kind, self.state, self.minimum):
+                var.trace_add("write", lambda *_: self.refresh())
+            self.emit("Программа запущена. Версия 2.2. Журнал: " + str(self.log_path))
+            root.report_callback_exception = self.callback_error
+            root.bind("<Configure>", self.resize_labels, add="+")
+            root.after(100, self.poll)
+            root.after(120, self.initial_split)
+            self.update_memory()
+            self.refresh()
+
+        def _build_document_controls(self, outer):
             bar = ttk.Frame(outer, padding=(0, 0, 0, 4))
             bar.grid(row=0, column=0, sticky="ew")
             bar.columnconfigure(0, weight=1)
@@ -367,6 +382,7 @@ def get_app_class():
             ttk.Label(filters, text="От КБ:").grid(row=0, column=4, padx=(0, 5))
             ctk.CTkEntry(filters, textvariable=self.minimum, width=65).grid(row=0, column=5)
 
+        def _build_workspace(self, outer, style, root):
             self.main_split = ttk.Panedwindow(outer, orient="vertical")
             self.main_split.grid(row=2, column=0, sticky="nsew")
             table = self.table = ttk.Frame(self.main_split)
@@ -400,6 +416,11 @@ def get_app_class():
             self.main_split.add(body, weight=3)
             body.rowconfigure(0, weight=1)
             body.columnconfigure(0, weight=1)
+            canvas_bg = style.lookup("TFrame", "background") or root.cget("background")
+            self._build_comparison(body, canvas_bg)
+            self._build_settings(body, canvas_bg)
+
+        def _build_comparison(self, body, canvas_bg):
             comparison = ttk.Frame(body)
             comparison.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
             comparison.columnconfigure(0, weight=1)
@@ -432,7 +453,6 @@ def get_app_class():
             previews.grid(row=1, column=0, sticky="nsew")
             previews.rowconfigure(0, weight=1)
             self.canvases = []
-            canvas_bg = style.lookup("TFrame", "background") or root.cget("background")
             for col, title in enumerate(["Оригинал", "Результат"]):
                 frame = ttk.Frame(previews, padding=3, relief="groove", borderwidth=1)
                 frame.grid(row=0, column=col, sticky="nsew", padx=(0, 5) if col == 0 else (5, 0))
@@ -485,6 +505,7 @@ def get_app_class():
             self.bulk_menu.add_command(label="Оставить оригиналы", command=lambda: self.approve_checked(False))
             self.bulk_button.configure(menu=self.bulk_menu)
 
+        def _build_settings(self, body, canvas_bg):
             sidebar = self.sidebar = ttk.Frame(body, width=280)
             sidebar.grid(row=0, column=1, sticky="ns")
             sidebar.grid_propagate(False)
@@ -539,6 +560,7 @@ def get_app_class():
             self.compress_button.pack(fill="x")
             ttk.Label(processing, text="Повторное сжатие сбросит их одобрение.", wraplength=255).pack(anchor="w", pady=(5, 0))
 
+        def _build_status_bar(self, outer):
             status_bar = ttk.Frame(outer, padding=(0, 4, 0, 0))
             status_bar.grid(row=3, column=0, sticky="ew")
             status_bar.columnconfigure(0, weight=1)
@@ -559,16 +581,6 @@ def get_app_class():
             from tkinter.scrolledtext import ScrolledText
             self.log_text = ScrolledText(self.logs_frame, height=6, wrap="word", state="disabled")
             self.log_text.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-            for var in (self.query, self.kind, self.state, self.minimum):
-                var.trace_add("write", lambda *_: self.refresh())
-            self.emit("Программа запущена. Версия 2.2. Журнал: " + str(self.log_path))
-            root.report_callback_exception = self.callback_error
-            root.bind("<Configure>", self.resize_labels, add="+")
-            root.after(100, self.poll)
-            root.after(120, self.initial_split)
-            self.update_memory()
-            self.refresh()
-
         def control(self, widget, normal_state="normal"):
             self.input_controls.append((widget, normal_state))
             return widget
