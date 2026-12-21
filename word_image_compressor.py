@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import io
 import logging
+import math
 import os
 import posixpath
 from pathlib import Path
@@ -301,7 +302,7 @@ def get_app_class():
             self.logger.addHandler(handler)
             self.sort_key = "original"
             self.descending = True
-            self.photos = []
+            self.photos = [None, None]
             self.zoom_job = None
             root.title("Сжатие изображений в Word · 2.2")
             root.geometry("1200x900")
@@ -798,9 +799,10 @@ def get_app_class():
             for i in ([0, 1] if self.sync.get() else [index]):
                 canvas = self.canvases[i]
                 getattr(canvas, axis + "view")(*args)
+                self.render_preview_canvas(i)
 
         def start_drag(self, event, index):
-            if not self.canvases[index].bbox("preview_image"):
+            if not getattr(self.canvases[index], "preview_bounds", None):
                 return
             self.canvases[index].focus_set()
             self.drag_canvases = [self.canvases[i] for i in ([0, 1] if self.sync.get() else [index])]
@@ -811,6 +813,7 @@ def get_app_class():
         def drag_preview(self, event, index):
             for canvas in getattr(self, "drag_canvases", []):
                 canvas.scan_dragto(event.x, event.y, gain=1)
+                self.render_preview_canvas(self.canvases.index(canvas))
 
         def end_drag(self, event, index):
             self.drag_canvases = []
@@ -1135,7 +1138,7 @@ def get_app_class():
         def preview(self, preserve=False, anchor=None):
             centers = []
             for canvas in self.canvases:
-                bounds = canvas.bbox("preview_image")
+                bounds = getattr(canvas, "preview_bounds", None)
                 if bounds:
                     centers.append(((canvas.canvasx(canvas.winfo_width()/2) - bounds[0]) / max(1, bounds[2] - bounds[0]),
                                     (canvas.canvasy(canvas.winfo_height()/2) - bounds[1]) / max(1, bounds[3] - bounds[1])))
@@ -1145,7 +1148,7 @@ def get_app_class():
             if anchor is not None:
                 source, px, py = anchor
                 canvas = self.canvases[source]
-                bounds = canvas.bbox("preview_image")
+                bounds = getattr(canvas, "preview_bounds", None)
                 if bounds:
                     pointer = ((canvas.canvasx(px) - bounds[0]) / max(1, bounds[2] - bounds[0]),
                                (canvas.canvasy(py) - bounds[1]) / max(1, bounds[3] - bounds[1]),
@@ -1155,7 +1158,9 @@ def get_app_class():
                 for canvas in self.canvases:
                     canvas.delete("all")
                     canvas.configure(scrollregion=(0, 0, 1, 1))
-                self.photos.clear()
+                    canvas.preview_bounds = None
+                    canvas.preview_source = None
+                self.photos = [None, None]
                 self.preview_title.set("Нет изображений по текущим фильтрам" if self.pictures else "Выберите изображение для сравнения")
                 for title, var in zip(["До", "После"], self.preview_info):
                     var.set(f"{title}: —")
@@ -1184,12 +1189,14 @@ def get_app_class():
                 factors = (1.0, compensation)
                 shared_fit = min([1.0] + [min(fit_box[0]/(im.width * factor), fit_box[1]/(im.height * factor))
                                           for im, factor in zip(self.preview_cache, factors) if im is not None])
-                photos = [None, None]
                 for index, (canvas, data) in enumerate(zip(self.canvases, [p.original, p.result])):
                     if data is None:
                         self.preview_info[index].set("После: ещё не обработано")
                         canvas.delete("all")
                         canvas.configure(scrollregion=(0, 0, 1, 1))
+                        canvas.preview_bounds = None
+                        canvas.preview_source = None
+                        self.photos[index] = None
                         canvas.create_text(20, 25, text="Сначала нажмите «Сжать выбранные»", anchor="nw")
                         continue
                     with Image.open(io.BytesIO(data)) as original:
@@ -1204,33 +1211,55 @@ def get_app_class():
                     factor *= factors[index]
                     self.preview_info[index].set(f"{'До' if index == 0 else 'После'}: {resolution} • {size_text(len(data))} • масштаб {factor*100:.1f}%")
                     target = (max(1, round(image.width * factor)), max(1, round(image.height * factor)))
-                    if self.limit_preview.get() and target[0] * target[1] > 40_000_000:
-                        canvas.delete("all")
-                        canvas.configure(scrollregion=(0, 0, 1, 1))
-                        canvas.create_text(15, 25, text="Предпросмотр больше 40 Мп. Уменьшите масштаб.",
-                                           anchor="nw", width=max(1, canvas.winfo_width() - 30))
-                        continue
-                    image = image.resize(target, Image.Resampling.LANCZOS)
-                    photo = ImageTk.PhotoImage(image)
-                    photos[index] = photo
-                    region_width = max(canvas.winfo_width(), image.width + 12)
-                    region_height = max(canvas.winfo_height(), image.height + 12)
-                    x = (region_width - image.width) / 2
-                    y = (region_height - image.height) / 2
-                    canvas.delete("all")
-                    canvas.create_image(x, y, image=photo, anchor="nw", tags="preview_image")
+                    region_width = max(canvas.winfo_width(), target[0] + 12)
+                    region_height = max(canvas.winfo_height(), target[1] + 12)
+                    x = (region_width - target[0]) / 2
+                    y = (region_height - target[1]) / 2
+                    canvas.preview_bounds = (x, y, x + target[0], y + target[1])
+                    canvas.preview_source = image
                     canvas.configure(scrollregion=(0, 0, region_width, region_height))
                     if pointer is not None and (index == source or self.sync.get()):
                         point_x, point_y, view_x, view_y = pointer
                     else:
                         point_x, point_y = centers[0 if self.sync.get() else index] if preserve else (0.5, 0.5)
                         view_x = view_y = 0.5
-                    canvas.xview_moveto(max(0, (x + point_x * image.width - canvas.winfo_width() * view_x) / region_width))
-                    canvas.yview_moveto(max(0, (y + point_y * image.height - canvas.winfo_height() * view_y) / region_height))
-                self.photos = photos
+                    canvas.xview_moveto(max(0, (x + point_x * target[0] - canvas.winfo_width() * view_x) / region_width))
+                    canvas.yview_moveto(max(0, (y + point_y * target[1] - canvas.winfo_height() * view_y) / region_height))
+                    self.render_preview_canvas(index)
             except Exception as exc:
                 self.preview_title.set(f"Предпросмотр недоступен: {exc}")
                 self.emit("Ошибка предпросмотра:\n" + traceback.format_exc(), logging.ERROR)
+
+        def render_preview_canvas(self, index):
+            canvas = self.canvases[index]
+            bounds = getattr(canvas, "preview_bounds", None)
+            image = getattr(canvas, "preview_source", None)
+            if bounds is None or image is None:
+                return
+            left = max(bounds[0], canvas.canvasx(0))
+            top = max(bounds[1], canvas.canvasy(0))
+            right = min(bounds[2], canvas.canvasx(canvas.winfo_width()))
+            bottom = min(bounds[3], canvas.canvasy(canvas.winfo_height()))
+            if right <= left or bottom <= top:
+                canvas.delete("all")
+                self.photos[index] = None
+                return
+            size = (max(1, math.ceil(right - left)), max(1, math.ceil(bottom - top)))
+            if self.limit_preview.get() and size[0] * size[1] > 40_000_000:
+                canvas.delete("all")
+                canvas.create_text(15, 25, text="Предпросмотр больше 40 Мп. Уменьшите размер окна.",
+                                   anchor="nw", width=max(1, canvas.winfo_width() - 30))
+                self.photos[index] = None
+                return
+            scale_x = image.width / (bounds[2] - bounds[0])
+            scale_y = image.height / (bounds[3] - bounds[1])
+            box = ((left - bounds[0]) * scale_x, (top - bounds[1]) * scale_y,
+                   (right - bounds[0]) * scale_x, (bottom - bounds[1]) * scale_y)
+            rendered = image.resize(size, Image.Resampling.LANCZOS, box=box)
+            photo = ImageTk.PhotoImage(rendered)
+            canvas.delete("all")
+            canvas.create_image(left, top, image=photo, anchor="nw", tags="preview_image")
+            self.photos[index] = photo
 
         def commit(self):
             if self.busy:

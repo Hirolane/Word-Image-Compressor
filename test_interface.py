@@ -265,6 +265,7 @@ class InterfaceTests(unittest.TestCase):
             def __init__(self):
                 super().__init__()
                 self.calls = []
+                self.preview_bounds = (0, 0, 100, 100)
             def bbox(self, tag):
                 return (0, 0, 100, 100)
             def scan_mark(self, x, y):
@@ -274,6 +275,7 @@ class InterfaceTests(unittest.TestCase):
 
         a = self.app
         a.canvases = [Canvas(), Canvas()]
+        a.render_preview_canvas = lambda index: None
         a.sync = tk.BooleanVar(master=self.interp, value=True)
         a.start_drag(SimpleNamespace(x=20, y=30), 0)
         a.drag_preview(SimpleNamespace(x=25, y=40), 0)
@@ -286,6 +288,35 @@ class InterfaceTests(unittest.TestCase):
         a.end_drag(None, 1)
         self.assertEqual(len(a.canvases[0].calls), 2)
         self.assertEqual(a.canvases[1].calls[-2:], [("mark", 10, 15), ("drag", 12, 16, 1)])
+
+    def test_preview_renders_only_visible_image_area(self):
+        class Canvas:
+            preview_bounds = (0, 0, 8000, 8000)
+            preview_source = Image.new("RGB", (1000, 1000), "red")
+            def canvasx(self, x):
+                return 1000 + x
+            def canvasy(self, y):
+                return 2000 + y
+            def winfo_width(self):
+                return 300
+            def winfo_height(self):
+                return 200
+            def delete(self, tag):
+                pass
+            def create_image(self, *args, **kwargs):
+                self.image_position = args
+
+        a = self.app
+        canvas = Canvas()
+        a.canvases = [canvas]
+        a.photos = [None]
+        a.limit_preview = tk.BooleanVar(master=self.interp, value=True)
+        with patch.object(canvas.preview_source, "resize", wraps=canvas.preview_source.resize) as resize, \
+             patch("PIL.ImageTk.PhotoImage", return_value=object()):
+            a.render_preview_canvas(0)
+        self.assertEqual(resize.call_args.args[0], (300, 200))
+        self.assertEqual(resize.call_args.kwargs["box"], (125, 250, 162.5, 275))
+        self.assertEqual(canvas.image_position, (1000, 2000))
 
     def test_hidden_checked_items_remain_explicit_and_are_processed(self):
         a = self.app
