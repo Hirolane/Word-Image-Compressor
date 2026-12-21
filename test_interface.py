@@ -24,6 +24,8 @@ class Widget:
         self.options.update(options)
     def stop(self):
         pass
+    def focus_set(self):
+        pass
 
 
 class Tree(Widget):
@@ -157,6 +159,28 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(a.current, int(rows[2]))
         a.approve(False)
         self.assertEqual(a.current, int(rows[2]))
+
+    def test_arrow_keys_navigate_and_apply_decisions(self):
+        from types import SimpleNamespace
+        a = self.app
+        a.canvases = []
+        rows = list(a.tree.get_children())
+        a.current = int(rows[0])
+        def press(key, widget=None, state=0):
+            return a.arrow_key(SimpleNamespace(keysym=key, widget=widget or a.tree, state=state))
+        self.assertEqual(press("Down"), "break")
+        self.assertEqual(a.current, int(rows[1]))
+        press("Up")
+        self.assertEqual(a.current, int(rows[0]))
+        press("Left")
+        self.assertTrue(a.pictures[int(rows[0])].approved)
+        self.assertEqual(a.current, int(rows[1]))
+        press("Right")
+        self.assertIn(int(rows[1]), a.kept)
+        self.assertEqual(a.current, int(rows[2]))
+        press("Left", widget=Widget())
+        press("Left", state=4)
+        self.assertFalse(a.pictures[int(rows[2])].approved)
 
     def test_shift_checkbox_selects_range_in_sorted_order(self):
         from types import SimpleNamespace

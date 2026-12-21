@@ -386,13 +386,16 @@ def get_app_class():
             self.tree.bind("<space>", self.toggle_current)
             self.tree.bind("<Control-a>", lambda _: self.check_visible(True))
             self.tree.bind("<Control-A>", lambda _: self.check_visible(True))
+            for key in ("Up", "Down", "Left", "Right"):
+                self.tree.bind(f"<{key}>", self.arrow_key)
+                root.bind(f"<{key}>", self.arrow_key, add="+")
 
             body = ttk.Frame(self.main_split, padding=(0, 10, 0, 0))
             self.main_split.add(body, weight=3)
             body.rowconfigure(0, weight=1)
             body.columnconfigure(0, weight=1)
             comparison = ttk.Frame(body)
-            comparison.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
+            comparison.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
             comparison.columnconfigure(0, weight=1)
             comparison.rowconfigure(1, weight=1)
             compare_bar = ttk.Frame(comparison)
@@ -400,10 +403,12 @@ def get_app_class():
             compare_bar.columnconfigure(0, weight=1)
             self.preview_label = ttk.Label(compare_bar, textvariable=self.preview_title, wraplength=480)
             self.preview_label.grid(row=0, column=0, sticky="w")
+            self.settings_button = ctk.CTkButton(compare_bar, text="Скрыть настройки ▸", width=140, command=self.toggle_settings)
+            self.settings_button.grid(row=0, column=1, columnspan=2, sticky="e")
             ctk.CTkCheckBox(compare_bar, text="Общий масштаб и прокрутка", variable=self.sync,
-                            command=self.sync_changed).grid(row=0, column=1, sticky="e", padx=(8, 0))
+                            command=self.sync_changed).grid(row=1, column=0, sticky="w", pady=(4, 0))
             ctk.CTkCheckBox(compare_bar, text="Компенсировать уменьшение", variable=self.compensate_zoom,
-                            command=lambda: self.preview(preserve=True)).grid(row=1, column=1, sticky="e", padx=(8, 0), pady=(4, 0))
+                            command=lambda: self.preview(preserve=True)).grid(row=1, column=1, columnspan=2, sticky="e", padx=(8, 0), pady=(4, 0))
             previews = ttk.Frame(comparison)
             previews.grid(row=1, column=0, sticky="nsew")
             previews.rowconfigure(0, weight=1)
@@ -458,7 +463,7 @@ def get_app_class():
             self.bulk_menu.add_command(label="Оставить оригиналы", command=lambda: self.approve_checked(False))
             self.bulk_button.configure(menu=self.bulk_menu)
 
-            sidebar = ttk.Frame(body, width=280)
+            sidebar = self.sidebar = ttk.Frame(body, width=280)
             sidebar.grid(row=0, column=1, sticky="ns")
             sidebar.grid_propagate(False)
             sidebar.rowconfigure(0, weight=1)
@@ -468,11 +473,11 @@ def get_app_class():
             settings_scroll = ttk.Scrollbar(sidebar, orient="vertical", command=self.settings_canvas.yview)
             settings_scroll.grid(row=0, column=1, sticky="ns")
             self.settings_canvas.configure(yscrollcommand=settings_scroll.set)
-            settings = ttk.Frame(self.settings_canvas, padding=(5, 0, 10, 6))
+            settings = ttk.Frame(self.settings_canvas, padding=(3, 0, 5, 3))
             settings_window = self.settings_canvas.create_window(0, 0, window=settings, anchor="nw")
             settings.bind("<Configure>", lambda _: self.settings_canvas.configure(scrollregion=self.settings_canvas.bbox("all")))
             self.settings_canvas.bind("<Configure>", lambda e: self.settings_canvas.itemconfigure(settings_window, width=e.width))
-            ttk.Label(settings, text="Настройки сжатия").pack(anchor="w", pady=(0, 12))
+            ttk.Label(settings, text="Настройки сжатия").pack(anchor="w", pady=(0, 5))
             quality_bar = ttk.Frame(settings)
             quality_bar.pack(fill="x")
             ttk.Label(quality_bar, text="Качество JPG").pack(side="left")
@@ -480,14 +485,14 @@ def get_app_class():
             self.control(ctk.CTkSlider(settings, variable=self.quality, from_=1, to=95, command=self.quality_changed)).pack(fill="x", pady=(4, 0))
             ttk.Label(settings, text="Меньше файл ↔ выше качество").pack(anchor="w", pady=(0, 6))
             preset = self.control(ttk.Combobox(settings, textvariable=self.profile, values=list(PROFILES), state="readonly"), "readonly")
-            preset.pack(fill="x", pady=(0, 12))
+            preset.pack(fill="x", pady=(0, 5))
             preset.bind("<<ComboboxSelected>>", lambda _: self.use_preset())
             ttk.Label(settings, text="Максимальная сторона").pack(anchor="w", pady=(0, 5))
-            self.control(ttk.Combobox(settings, textvariable=self.edge, values=["Не уменьшать", "2560", "1920", "1280", "960"], state="readonly"), "readonly").pack(fill="x", pady=(0, 10))
+            self.control(ttk.Combobox(settings, textvariable=self.edge, values=["Не уменьшать", "2560", "1920", "1280", "960"], state="readonly"), "readonly").pack(fill="x", pady=(0, 4))
             png = self.collapsible(settings, "Настройки PNG")
             ttk.Label(png, text="Уровень без потерь (0–9)").pack(anchor="w", pady=(0, 4))
             level = self.control(ttk.Combobox(png, textvariable=self.png_level, values=list(range(10)), state="readonly"), "readonly")
-            level.pack(fill="x", pady=(0, 8))
+            level.pack(fill="x", pady=(0, 4))
             self.png_controls.append(level)
             ttk.Label(png, text="Цвета").pack(anchor="w", pady=(0, 4))
             mode = self.control(ttk.Combobox(png, textvariable=self.png_mode, values=list(PNG_MODES), state="readonly"), "readonly")
@@ -501,7 +506,7 @@ def get_app_class():
             ttk.Label(experimental, textvariable=self.jpeg_background).pack(anchor="w")
             ttk.Label(experimental, text="Качество — слайдер JPG. Уровень и палитра PNG не применяются.", wraplength=235).pack(anchor="w", pady=(6, 0))
             ttk.Label(settings, text="Настройки применятся при следующем сжатии.", wraplength=235).pack(anchor="w", pady=(8, 0))
-            processing = ttk.Frame(sidebar, padding=(5, 10, 10, 0))
+            processing = ttk.Frame(sidebar, padding=(3, 5, 5, 0))
             processing.grid(row=1, column=0, columnspan=2, sticky="ew")
             ttk.Label(processing, textvariable=self.selection_info, wraplength=255).pack(anchor="w", pady=(0, 6))
             self.compress_button = ctk.CTkButton(processing, text="Сжать выбранные · 0", command=self.compress)
@@ -544,10 +549,18 @@ def get_app_class():
             self.input_controls.append((widget, normal_state))
             return widget
 
+        def toggle_settings(self):
+            if self.sidebar.winfo_manager():
+                self.sidebar.grid_remove()
+                self.settings_button.configure(text="Показать настройки ◂")
+            else:
+                self.sidebar.grid()
+                self.settings_button.configure(text="Скрыть настройки ▸")
+
         def collapsible(self, parent, title):
             container = ttk.Frame(parent)
-            container.pack(fill="x", pady=(2, 5))
-            body = ttk.Frame(container, padding=(3, 6, 0, 8))
+            container.pack(fill="x", pady=(1, 2))
+            body = ttk.Frame(container, padding=(3, 3, 0, 3))
             def toggle():
                 if body.winfo_manager():
                     body.pack_forget()
@@ -656,6 +669,28 @@ def get_app_class():
             self.update_actions()
             self.preview()
 
+        def arrow_key(self, event):
+            if event.widget not in (self.root, self.tree, *self.canvases) or event.state & 0xD:
+                return
+            rows = list(self.tree.get_children())
+            if event.keysym in ("Up", "Down"):
+                if rows:
+                    position = rows.index(str(self.current)) if str(self.current) in rows else 0
+                    position = max(0, min(len(rows) - 1, position + (-1 if event.keysym == "Up" else 1)))
+                    row = rows[position]
+                    if str(self.current) != row:
+                        self.tree.selection_set(row)
+                        self.tree.focus(row)
+                        self.tree.see(row)
+                        self.on_tree_select()
+            elif not self.busy:
+                picture = self.current_picture()
+                if event.keysym == "Left" and self.can_approve(picture) and not picture.approved:
+                    self.approve(True)
+                elif event.keysym == "Right" and picture is not None and picture.result is not None and self.current not in self.kept:
+                    self.approve(False)
+            return "break"
+
         def check_visible(self, value):
             if self.busy:
                 return "break"
@@ -711,6 +746,7 @@ def get_app_class():
         def start_drag(self, event, index):
             if not self.canvases[index].bbox("preview_image"):
                 return
+            self.canvases[index].focus_set()
             self.drag_canvases = [self.canvases[i] for i in ([0, 1] if self.sync.get() else [index])]
             for canvas in self.drag_canvases:
                 canvas.scan_mark(event.x, event.y)
