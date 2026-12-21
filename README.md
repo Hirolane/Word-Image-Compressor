@@ -11,7 +11,7 @@ You can compare the compression results and pick the ones that work best without
 
 <img width="700"  alt="python_T50DaFHc9Z" src="https://github.com/user-attachments/assets/5ca6d548-0f78-4248-8ec6-6f03a7ee49d4" />
 
-I had a Word file with 134 images totaling 307.46 MB. Compressing all of them would reduce the file size to 16.27 MB, largely because the biggest images were PNGs.
+I had a Word file with 134 images totaling 307.46 MB. Compressing all of them and keeping only meaningful compressions would reduce the file size to 16.27 MB, largely because the biggest images were PNGs.
 
 
 ## Requirements
