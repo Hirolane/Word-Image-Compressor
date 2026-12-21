@@ -3,7 +3,7 @@
 Apply these rules to all Python files in this repository:
 
 - Use tabs for every indentation level, including continuation lines. Do not use
-  spaces for indentation. Treat a tab as four columns when checking line length.
+  spaces for indentation. Treat a tab as two columns when checking line length.
 - Keep lines within 88 columns. Wrap long arguments, collections, and expressions
   across multiple indented lines.
 - Leave two blank lines between top-level functions and classes. Inside functions,

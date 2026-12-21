@@ -443,6 +443,7 @@ def get_app_class():
 	import customtkinter as ctk
 	import psutil
 	from tkinter import ttk, filedialog, messagebox
+	from tkinter import font as tkfont
 	from PIL import ImageTk
 
 	class App:
@@ -836,17 +837,23 @@ def get_app_class():
 			decisions = ttk.Frame(comparison)
 
 			decisions.grid(row=2, column=0, sticky="ew", pady=(3, 0))
+			line_height = tkfont.nametofont("TkDefaultFont").metrics("linespace")
+			decision_space = ttk.Frame(decisions, height=2 * line_height + 2)
+
+			decision_space.pack(fill="x", pady=(0, 2))
+			decision_space.pack_propagate(False)
 			self.decision_label = ttk.Label(
-				decisions, textvariable=self.decision, wraplength=700
+				decision_space, textvariable=self.decision, wraplength=700
 			)
 
-			self.decision_label.pack(anchor="w", pady=(0, 2))
+			self.decision_label.pack(anchor="w")
 			decision_buttons = ttk.Frame(decisions)
 
 			decision_buttons.pack(fill="x")
 			self.yes_button = ctk.CTkButton(
 				decision_buttons,
 				text="✓ Одобрить результат",
+				width=170,
 				command=lambda: self.approve(True),
 			)
 
@@ -854,6 +861,7 @@ def get_app_class():
 			self.no_button = ctk.CTkButton(
 				decision_buttons,
 				text="Оставить оригинал",
+				width=160,
 				command=lambda: self.approve(False),
 			)
 
@@ -1011,9 +1019,14 @@ def get_app_class():
 			processing = ttk.Frame(sidebar, padding=(3, 5, 5, 0))
 
 			processing.grid(row=1, column=0, columnspan=2, sticky="ew")
+			line_height = tkfont.nametofont("TkDefaultFont").metrics("linespace")
+			selection_space = ttk.Frame(processing, height=2 * line_height)
+
+			selection_space.pack(fill="x", pady=(0, 6))
+			selection_space.pack_propagate(False)
 			ttk.Label(
-				processing, textvariable=self.selection_info, wraplength=255
-			).pack(anchor="w", pady=(0, 6))
+				selection_space, textvariable=self.selection_info, wraplength=255
+			).pack(anchor="w")
 			self.compress_button = ctk.CTkButton(
 				processing, text="Сжать выбранные · 0", command=self.compress
 			)
@@ -1030,14 +1043,19 @@ def get_app_class():
 
 			status_bar.grid(row=3, column=0, sticky="ew")
 			status_bar.columnconfigure(0, weight=1)
-			self.progress = ttk.Progressbar(status_bar, mode="indeterminate")
+			progress_space = ttk.Frame(status_bar, height=20)
 
-			self.progress.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 3))
+			progress_space.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 3))
+			progress_space.grid_propagate(False)
+			progress_space.columnconfigure(0, weight=1)
+			self.progress = ttk.Progressbar(progress_space, mode="indeterminate")
+
+			self.progress.grid(row=0, column=0, sticky="ew")
 			self.progress.grid_remove()
 			self.status_label = ttk.Label(status_bar, textvariable=self.status, width=1)
 
 			self.status_label.grid(row=1, column=0, sticky="ew")
-			ttk.Label(status_bar, textvariable=self.summary).grid(
+			ttk.Label(status_bar, textvariable=self.summary, width=38).grid(
 				row=1, column=1, padx=(8, 0)
 			)
 			self.log_button = ctk.CTkButton(
@@ -1046,7 +1064,10 @@ def get_app_class():
 
 			self.log_button.grid(row=1, column=2, padx=(8, 0))
 			self.commit_button = ctk.CTkButton(
-				status_bar, text="Сохранить копию · 0 изменений", command=self.commit
+				status_bar,
+				text="Сохранить копию · 0 изменений",
+				width=240,
+				command=self.commit,
 			)
 
 			self.commit_button.grid(row=1, column=3, padx=(8, 0))
@@ -1261,7 +1282,7 @@ def get_app_class():
 
 			self.summary.set(
 				f"Одобрено {len(approved)} из {len(self.pictures)} · экономия"
-				f" изображений: {size_text(savings)}"
+				f": {size_text(savings)}"
 			)
 			count = len(approved)
 
@@ -1360,6 +1381,9 @@ def get_app_class():
 			rows = self.tree.selection()
 
 			if rows:
+				if int(rows[0]) == self.current:
+					return
+
 				self.current = int(rows[0])
 
 			self.update_actions()
@@ -1623,7 +1647,7 @@ def get_app_class():
 			except Exception as exc:
 				messagebox.showerror("Журнал", str(exc))
 
-		def run(self, work, done, total=None):
+		def run(self, work, done, total=None, before_work=None):
 			if self.busy:
 				return
 
@@ -1647,10 +1671,38 @@ def get_app_class():
 					self.emit(traceback.format_exc(), logging.ERROR)
 					self.events.put((done, None, str(exc)))
 
-			threading.Thread(target=worker, daemon=True).start()
+			def start_worker():
+				try:
+					if before_work is not None:
+						before_work()
+
+					threading.Thread(target=worker, daemon=True).start()
+				except Exception as exc:
+					self.emit(traceback.format_exc(), logging.ERROR)
+					self.events.put((done, None, str(exc)))
+
+			if before_work is None:
+				start_worker()
+			else:
+				self.root.after(25, start_worker)
 
 		def poll(self):
 			self.root.after(100, self.poll)
+			changed_indices = set()
+			log_messages = []
+
+			def flush_updates():
+				if log_messages:
+					self.log_text.configure(state="normal")
+					self.log_text.insert("end", "\n".join(log_messages) + "\n")
+					self.log_text.see("end")
+					self.log_text.configure(state="disabled")
+					log_messages.clear()
+
+				if changed_indices:
+					update_preview = self.current in changed_indices
+					self.refresh(update_preview=update_preview)
+					changed_indices.clear()
 
 			for _ in range(200):
 				try:
@@ -1659,10 +1711,7 @@ def get_app_class():
 					break
 
 				if done == "log":
-					self.log_text.configure(state="normal")
-					self.log_text.insert("end", result + "\n")
-					self.log_text.see("end")
-					self.log_text.configure(state="disabled")
+					log_messages.append(result)
 					continue
 
 				if done == "item":
@@ -1684,9 +1733,10 @@ def get_app_class():
 					self.status.set(
 						f"Обработано {completed}/{total}: {Path(picture.name).name}"
 					)
-					self.refresh()
+					changed_indices.add(i)
 					continue
 
+				flush_updates()
 				self.busy = False
 
 				self.progress.stop()
@@ -1699,6 +1749,8 @@ def get_app_class():
 					done(result)
 
 				self.update_actions()
+
+			flush_updates()
 
 		def open_file(self):
 			if self.busy:
@@ -1826,7 +1878,7 @@ def get_app_class():
 
 			self.refresh()
 
-		def refresh(self):
+		def refresh(self, update_preview=True):
 			old_current = self.current
 			previous_scroll = self.tree.yview()
 
@@ -1900,7 +1952,9 @@ def get_app_class():
 			self.refreshing = False
 
 			self.update_actions()
-			self.preview(preserve=old_current == self.current)
+
+			if update_preview or old_current != self.current:
+				self.preview(preserve=old_current == self.current)
 
 		def selected(self):
 			return [self.current] if self.current is not None else []
@@ -2044,8 +2098,6 @@ def get_app_class():
 
 				self.kept.discard(i)
 
-			self.refresh()
-
 			def work():
 				errors = 0
 				started = time.perf_counter()
@@ -2104,14 +2156,12 @@ def get_app_class():
 				return errors
 
 			def done(errors):
-				self.refresh()
-				self.preview()
 				self.status.set(
 					f"Обработано: {len(indices)}; ошибок: {errors}. Сравните результаты"
 					" и отметьте подходящие. Подробности — в журнале."
 				)
 
-			self.run(work, done, total=len(indices))
+			self.run(work, done, total=len(indices), before_work=self.refresh)
 
 		def preview(self, preserve=False, anchor=None):
 			centers = []

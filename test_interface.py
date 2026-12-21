@@ -185,10 +185,14 @@ class InterfaceTests(unittest.TestCase):
 		a.backup.write_bytes(a.source.read_bytes())
 
 		# Execute worker functions synchronously, then use the real event consumer.
-		def run(work, done, total=None):
+		def run(work, done, total=None, before_work=None):
 			a.busy = True
 
 			a.update_actions()
+
+			if before_work is not None:
+				before_work()
+
 			a.events.put((done, work(), None))
 			a.poll()
 
@@ -511,6 +515,33 @@ class InterfaceTests(unittest.TestCase):
 		)
 		self.assertEqual(a.checked, {0, 2})
 		self.assertFalse(a.busy)
+
+	def test_poll_batches_results_and_updates_selected_preview(self):
+		a = self.app
+		a.busy = True
+		refresh_calls = []
+		preview_calls = []
+		original_refresh = a.refresh
+
+		def refresh(update_preview=True):
+			refresh_calls.append(update_preview)
+			original_refresh(update_preview=update_preview)
+
+		a.refresh = refresh
+		a.preview = lambda **kwargs: preview_calls.append(kwargs)
+
+		for index in (0, 2):
+			data = a.pictures[index].result
+			a.events.put(("item", (index, data, None, index + 1, 3), None))
+
+		a.poll()
+		self.assertEqual(refresh_calls, [False])
+		self.assertEqual(preview_calls, [])
+
+		a.events.put(("item", (1, a.pictures[1].result, None, 3, 3), None))
+		a.poll()
+		self.assertEqual(refresh_calls, [False, True])
+		self.assertEqual(len(preview_calls), 1)
 
 	def test_repeat_compression_resets_only_processed_decisions(self):
 		a = self.app
