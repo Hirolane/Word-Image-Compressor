@@ -1,0 +1,230 @@
+"""Headless tests of selection/approval and UI commands; no visual layout testing."""
+import io
+from pathlib import Path
+import queue
+import random
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from PIL import Image
+from word_image_compressor import Picture, compress_picture, get_app_class
+
+try:
+    import tkinter as tk
+except ImportError:
+    tk = None
+
+
+class Widget:
+    def __init__(self):
+        self.options = {}
+    def configure(self, **options):
+        self.options.update(options)
+    def stop(self):
+        pass
+
+
+class Tree(Widget):
+    def __init__(self):
+        super().__init__()
+        self.rows = {}
+        self.selection_ids = ()
+        self.focus_id = ""
+        self.headers = {}
+    def get_children(self):
+        return tuple(self.rows)
+    def yview(self):
+        return (0., 1.)
+    def yview_moveto(self, value):
+        pass
+    def delete(self, *rows):
+        self.rows.clear()
+        self.selection_ids = ()
+    def insert(self, parent, position, iid, values):
+        self.rows[iid] = values
+    def selection_set(self, row):
+        self.selection_ids = (row,)
+    def selection(self):
+        return self.selection_ids
+    def focus(self, row=None):
+        if row is not None:
+            self.focus_id = row
+        return self.focus_id
+    def heading(self, key, **values):
+        self.headers[key] = values
+
+
+class Root:
+    def after(self, delay, callback):
+        return "timer"
+
+
+@unittest.skipIf(tk is None, "Tkinter unavailable")
+class InterfaceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.temp.name)
+        self.interp = tk.Tcl()
+        App = get_app_class()
+        self.app = a = App.__new__(App)
+        a.root = Root()
+        a.tree = Tree()
+        a.checked, a.kept = {0, 2}, set()
+        a.current = 1
+        a.busy = a.dirty = a.refreshing = False
+        a.sort_key, a.descending = "original", True
+        a.headings = dict(checked="☐", name="Изображение", original="До", result="После", saving="Экономия", decision="Решение")
+        a.input_controls, a.png_controls = [], []
+        a.events = queue.Queue()
+        for name in ("selection_info", "summary", "decision", "status", "query"):
+            setattr(a, name, tk.StringVar(master=self.interp))
+        for name, value in (("kind", "Все форматы"), ("state", "Все результаты"), ("minimum", "0"),
+                            ("png_mode", "Без потерь"), ("edge", "Не уменьшать"), ("jpeg_background", "#ffffff")):
+            setattr(a, name, tk.StringVar(master=self.interp, value=value))
+        a.convert_png = tk.BooleanVar(master=self.interp, value=False)
+        a.quality = tk.DoubleVar(master=self.interp, value=75)
+        a.png_level = tk.IntVar(master=self.interp, value=9)
+        for name in ("compress_button", "commit_button", "yes_button", "no_button", "bulk_button", "open_button", "background_button", "progress"):
+            setattr(a, name, Widget())
+        self.logs = []
+        a.emit = lambda text, *args: self.logs.append(text)
+        a.preview = lambda **kwargs: None
+        jpg = io.BytesIO()
+        Image.frombytes("RGB", (320, 240), random.Random(12).randbytes(320*240*3)).save(jpg, "JPEG", quality=98)
+        png = io.BytesIO()
+        Image.new("RGBA", (180, 120), (40, 100, 160, 120)).save(png, "PNG", compress_level=0)
+        a.pictures = [Picture("word/media/one.jpg", jpg.getvalue(), "JPEG", 320, 240),
+                      Picture("word/media/two.jpg", jpg.getvalue(), "JPEG", 320, 240),
+                      Picture("word/media/three.png", png.getvalue(), "PNG", 180, 120)]
+        for p in a.pictures:
+            p.result = compress_picture(p, 50)
+        a.source = self.folder / "input.docx"
+        with ZipFile(a.source, "w") as archive:
+            archive.writestr("[Content_Types].xml", b"<Types/>")
+            archive.writestr("word/document.xml", b"<document>Unchanged</document>")
+            for p in a.pictures:
+                archive.writestr(p.name, p.original)
+        a.backup = self.folder / "backup.docx"
+        a.backup.write_bytes(a.source.read_bytes())
+        # Execute worker functions synchronously, then use the real event consumer.
+        def run(work, done, total=None):
+            a.busy = True
+            a.update_actions()
+            a.events.put((done, work(), None))
+            a.poll()
+        a.run = run
+        a.refresh()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_preview_approval_does_not_approve_checked_batch(self):
+        a = self.app
+        a.approve(True)
+        self.assertTrue(a.pictures[1].approved)
+        self.assertFalse(a.pictures[0].approved)
+        self.assertFalse(a.pictures[2].approved)
+        self.assertEqual(a.checked, {0, 2})
+        self.assertIn("1 изменение", a.commit_button.options["text"])
+
+    def test_checkbox_does_not_change_approval_or_preview(self):
+        a = self.app
+        a.pictures[0].approved = True
+        a.toggle_checked(0)
+        self.assertNotIn(0, a.checked)
+        self.assertTrue(a.pictures[0].approved)
+        self.assertEqual(a.current, 1)
+
+    def test_hidden_checked_items_remain_explicit_and_are_processed(self):
+        a = self.app
+        a.query.set("two")
+        a.refresh()
+        self.assertEqual(a.tree.get_children(), ("1",))
+        self.assertIn("скрыто фильтром: 2", a.selection_info.get())
+        before = a.pictures[1].result
+        a.compress()
+        self.assertEqual(a.pictures[1].result, before)
+        self.assertTrue(any("one.jpg" in line and "Готово" in line for line in self.logs))
+        self.assertTrue(any("three.png" in line and "Готово" in line for line in self.logs))
+        self.assertEqual(a.checked, {0, 2})
+        self.assertFalse(a.busy)
+
+    def test_repeat_compression_resets_only_processed_decisions(self):
+        a = self.app
+        a.pictures[0].approved = a.pictures[1].approved = True
+        a.kept.add(2)
+        a.compress()
+        self.assertFalse(a.pictures[0].approved)
+        self.assertTrue(a.pictures[1].approved)
+        self.assertNotIn(2, a.kept)
+        self.assertTrue(a.dirty)
+        self.assertIn("Одобрено 1 из 3", a.summary.get())
+
+    def test_keep_original_is_a_distinct_filterable_decision(self):
+        a = self.app
+        a.approve(False)
+        self.assertIn(1, a.kept)
+        self.assertFalse(a.pictures[1].approved)
+        a.state.set("Оставлен оригинал")
+        a.refresh()
+        self.assertEqual(a.tree.get_children(), ("1",))
+        a.approve(True)
+        self.assertNotIn(1, a.kept)
+        self.assertEqual(a.tree.get_children(), ())
+        self.assertIsNone(a.current)
+        self.assertEqual(a.commit_button.options["state"], "normal")
+
+    def test_check_all_visible_preserves_hidden_choices(self):
+        a = self.app
+        a.query.set("two")
+        a.refresh()
+        a.check_visible(True)
+        self.assertEqual(a.checked, {0, 1, 2})
+        a.check_visible(False)
+        self.assertEqual(a.checked, {0, 2})
+
+    def test_busy_commands_cannot_change_selections_or_decisions(self):
+        a = self.app
+        a.busy = True
+        a.check_visible(True)
+        a.toggle_current()
+        a.approve(True)
+        a.approve_checked(True)
+        a.compress()
+        self.assertEqual(a.checked, {0, 2})
+        self.assertFalse(any(p.approved for p in a.pictures))
+
+    def test_larger_result_cannot_be_approved(self):
+        a = self.app
+        a.pictures[1].result = a.pictures[1].original + b"bigger"
+        a.refresh()
+        a.approve(True)
+        self.assertFalse(a.pictures[1].approved)
+        self.assertEqual(a.yes_button.options["state"], "disabled")
+        self.assertEqual(a.commit_button.options["state"], "disabled")
+
+    def test_bulk_acceptance_and_save_include_hidden_approved_not_checked(self):
+        a = self.app
+        a.approve_checked(True)
+        self.assertTrue(a.pictures[0].approved)
+        self.assertTrue(a.pictures[2].approved)
+        a.query.set("two")
+        a.checked.clear()
+        a.refresh()
+        self.assertIn("Одобрено 2 из 3", a.summary.get())
+        self.assertEqual(a.compress_button.options["state"], "disabled")
+        self.assertEqual(a.commit_button.options["state"], "normal")
+        output = self.folder / "saved.docx"
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(output)), patch("tkinter.messagebox.showinfo"):
+            a.commit()
+        self.assertFalse(a.dirty)
+        with ZipFile(output) as archive:
+            self.assertEqual(archive.read(a.pictures[0].name), a.pictures[0].result)
+            self.assertEqual(archive.read(a.pictures[2].name), a.pictures[2].result)
+            self.assertEqual(archive.read(a.pictures[1].name), a.pictures[1].original)
+
+
+if __name__ == "__main__":
+    unittest.main()

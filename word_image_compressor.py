@@ -266,18 +266,26 @@ def size_text(size: int) -> str:
     return f"{size / 1024:.1f} КБ" if size < 1024**2 else f"{size / 1024**2:.2f} МБ"
 
 
-def main():
+def get_app_class():
     import tkinter as tk
     from tkinter import ttk, filedialog, messagebox
+    from tkinter import font as tkfont
     from PIL import ImageTk
 
     class App:
         def __init__(self, root):
             self.root = root
             self.pictures = []
+            self.checked = set()
+            self.kept = set()
+            self.current = None
+            self.refreshing = False
+            self.dirty = False
             self.source = self.backup = None
             self.busy = False
             self.events = queue.Queue()
+            self.input_controls = []
+            self.png_controls = []
             try:
                 log_folder = Path(__file__).resolve().parent / "logs"
                 log_folder.mkdir(exist_ok=True)
@@ -292,15 +300,17 @@ def main():
             self.sort_key = "original"
             self.descending = True
             self.photos = []
-            root.title("Сжатие изображений в Word")
-            root.geometry("1240x920")
-            root.minsize(1050, 780)
+            self.zoom_job = None
+            root.title("Сжатие изображений в Word · 2.2")
+            root.geometry("1200x900")
+            root.minsize(1000, 740)
             root.protocol("WM_DELETE_WINDOW", self.close)
             self.path = tk.StringVar(value="Выберите документ Word (.docx)")
-            self.status = tk.StringVar(value="Исходник не перезаписывается. Каждый результат нужно одобрить.")
+            self.backup_status = tk.StringVar(value="Резервная копия будет создана перед обработкой")
+            self.status = tk.StringVar(value="Выберите файл, затем отметьте изображения для сжатия.")
             self.query = tk.StringVar()
             self.kind = tk.StringVar(value="Все форматы")
-            self.state = tk.StringVar(value="Все")
+            self.state = tk.StringVar(value="Все результаты")
             self.minimum = tk.StringVar(value="0")
             self.profile = tk.StringVar(value="Среднее")
             self.quality = tk.DoubleVar(value=75)
@@ -312,130 +322,371 @@ def main():
             self.edge = tk.StringVar(value="Не уменьшать")
             self.zooms = [tk.StringVar(value="Вписать"), tk.StringVar(value="Вписать")]
             self.sync = tk.BooleanVar(value=True)
-            self.preview_info = [tk.StringVar(value="До: —"), tk.StringVar(value="После: —")]
-            self.zoom_job = None
-            self.preview_title = tk.StringVar(value="Выберите строку для сравнения")
+            self.preview_info = [tk.StringVar(value="—"), tk.StringVar(value="—")]
+            self.preview_title = tk.StringVar(value="Выберите изображение для сравнения")
+            self.decision = tk.StringVar(value="Результат можно одобрить после сжатия.")
+            self.selection_info = tk.StringVar(value="Выбрано для обработки: 0")
+            self.summary = tk.StringVar(value="Одобрено 0 из 0")
+            style = ttk.Style(root)
+            self.primary_font = tkfont.nametofont("TkDefaultFont").copy()
+            self.primary_font.configure(weight="bold")
+            style.configure("Primary.TButton", padding=(12, 7), font=self.primary_font)
+            style.configure("Section.TButton", anchor="w", padding=(4, 6))
             outer = ttk.Frame(root, padding=12)
-            outer.pack(fill="both", expand=True)
-            bar = ttk.Frame(outer)
-            bar.pack(fill="x")
+            outer.grid(row=0, column=0, sticky="nsew")
+            root.columnconfigure(0, weight=1)
+            root.rowconfigure(0, weight=1)
+            outer.columnconfigure(0, weight=1)
+            outer.rowconfigure(2, weight=1)
+
+            bar = ttk.Frame(outer, padding=(0, 0, 0, 12))
+            bar.grid(row=0, column=0, sticky="ew")
+            bar.columnconfigure(0, weight=1)
+            self.file_label = ttk.Label(bar, textvariable=self.path, wraplength=800)
+            self.file_label.grid(row=0, column=0, sticky="w")
+            self.backup_label = ttk.Label(bar, textvariable=self.backup_status, wraplength=800)
+            self.backup_label.grid(row=1, column=0, sticky="w", pady=(3, 0))
             self.open_button = ttk.Button(bar, text="Выбрать Word-файл…", command=self.open_file)
-            self.open_button.pack(side="left")
-            ttk.Label(bar, textvariable=self.path, wraplength=850).pack(side="left", padx=12)
-            filters = ttk.Frame(outer)
-            filters.pack(fill="x", pady=(12, 6))
-            ttk.Label(filters, text="Имя:").pack(side="left")
-            ttk.Entry(filters, textvariable=self.query, width=22).pack(side="left", padx=5)
-            for var, values, width in [(self.kind, ["Все форматы", "JPEG", "PNG"], 13),
-                                       (self.state, ["Все", "Одобрены", "Не одобрены", "Сжаты", "Без результата"], 16)]:
-                ttk.Combobox(filters, textvariable=var, values=values, state="readonly", width=width).pack(side="left", padx=5)
-            ttk.Label(filters, text="От КБ:").pack(side="left", padx=(8, 2))
-            ttk.Entry(filters, textvariable=self.minimum, width=8).pack(side="left")
-            for var in (self.query, self.kind, self.state, self.minimum):
-                var.trace_add("write", lambda *_: self.refresh())
-            ttk.Label(outer, text="Нажмите заголовок для сортировки; Ctrl/Shift — выбор нескольких строк; ✓ — принять результат.").pack(anchor="w")
-            table = ttk.Frame(outer)
-            table.pack(fill="both", expand=True, pady=6)
-            columns = ("approved", "name", "format", "dimensions", "original", "result", "saving", "note")
-            self.tree = ttk.Treeview(table, columns=columns, show="headings", selectmode="extended", height=8)
-            for key, label, width in zip(columns, ["✓", "Изображение", "Формат", "Пиксели", "До", "После", "Экономия", "Статус"], [40, 180, 105, 100, 90, 90, 80, 180]):
-                self.tree.heading(key, text=label, command=lambda k=key: self.sort(k))
-                self.tree.column(key, width=width, minwidth=35, stretch=key in {"name", "note"})
-            self.tree.pack(side="left", fill="both", expand=True)
-            scroll = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
-            scroll.pack(side="right", fill="y")
-            self.tree.configure(yscrollcommand=scroll.set)
-            self.tree.bind("<<TreeviewSelect>>", lambda _: self.preview())
+            self.open_button.grid(row=0, column=1, rowspan=2, padx=(12, 0), sticky="e")
+
+            filters = ttk.Frame(outer, padding=(0, 0, 0, 8))
+            filters.grid(row=1, column=0, sticky="ew")
+            filters.columnconfigure(1, weight=1)
+            ttk.Label(filters, text="Найти:").grid(row=0, column=0, padx=(0, 6))
+            self.search_entry = ttk.Entry(filters, textvariable=self.query, width=22)
+            self.search_entry.grid(row=0, column=1, sticky="ew", padx=(0, 10))
+            self.kind_combo = ttk.Combobox(filters, textvariable=self.kind,
+                values=["Все форматы", "JPG", "PNG"], state="readonly", width=12)
+            self.kind_combo.grid(row=0, column=2, padx=(0, 8))
+            ttk.Combobox(filters, textvariable=self.state, values=["Все результаты", "Нужна проверка", "Одобрены",
+                "Оставлен оригинал", "Без результата", "Ошибки"], state="readonly", width=20).grid(row=0, column=3, padx=(0, 10))
+            ttk.Label(filters, text="От КБ:").grid(row=0, column=4, padx=(0, 5))
+            ttk.Entry(filters, textvariable=self.minimum, width=7).grid(row=0, column=5)
+
+            self.main_split = ttk.Panedwindow(outer, orient="vertical")
+            self.main_split.grid(row=2, column=0, sticky="nsew")
+            table = ttk.Frame(self.main_split)
+            table.rowconfigure(0, weight=1)
+            table.columnconfigure(0, weight=1)
+            self.main_split.add(table, weight=1)
+            columns = ("checked", "name", "original", "result", "saving", "decision")
+            self.tree = ttk.Treeview(table, columns=columns, show="headings", selectmode="browse", height=7)
+            self.headings = dict(zip(columns, ["☐", "Изображение", "До", "После", "Экономия", "Решение"]))
+            for key, width in zip(columns, [48, 280, 100, 100, 95, 190]):
+                self.tree.heading(key, text=self.headings[key], command=self.toggle_visible if key == "checked" else lambda k=key: self.sort(k))
+                self.tree.column(key, width=width, minwidth=40, stretch=key in {"name", "decision"},
+                                 anchor="center" if key == "checked" else "e" if key in {"original", "result", "saving"} else "w")
+            self.tree.grid(row=0, column=0, sticky="nsew")
+            sy = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
+            sy.grid(row=0, column=1, sticky="ns")
+            sx = ttk.Scrollbar(table, orient="horizontal", command=self.tree.xview)
+            sx.grid(row=1, column=0, sticky="ew")
+            self.tree.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
+            ttk.Label(table, text="Флажки — для сжатия. Нажмите строку для сравнения. Пробел — переключить флажок.").grid(row=2, column=0, sticky="w", pady=(4, 8))
+            self.tree.bind("<<TreeviewSelect>>", self.on_tree_select)
             self.tree.bind("<Button-1>", self.click_check)
-            self.tree.bind("<space>", lambda _: self.approve(True))
-            settings = ttk.Frame(outer)
-            settings.pack(fill="x", pady=5)
-            ttk.Label(settings, text="Качество JPG:").pack(side="left")
-            ttk.Scale(settings, variable=self.quality, from_=1, to=95, length=180,
-                      command=lambda value: self.quality_label.set(f"{round(float(value))} / 95")).pack(side="left", padx=5)
-            ttk.Label(settings, textvariable=self.quality_label, width=8).pack(side="left")
-            preset = ttk.Combobox(settings, textvariable=self.profile, values=list(PROFILES), width=12, state="readonly")
-            preset.pack(side="left", padx=5)
-            preset.bind("<<ComboboxSelected>>", lambda _: self.use_preset())
-            ttk.Label(settings, text="Макс. сторона:").pack(side="left", padx=(12, 0))
-            ttk.Combobox(settings, textvariable=self.edge, values=["Не уменьшать", "2560", "1920", "1280", "960"], width=14, state="readonly").pack(side="left", padx=5)
-            self.compress_button = ttk.Button(settings, text="Сжать выбранные", command=self.compress)
-            self.compress_button.pack(side="left", padx=10)
-            png_settings = ttk.Frame(outer)
-            png_settings.pack(fill="x", pady=3)
-            ttk.Label(png_settings, text="PNG, уровень 0–9:").pack(side="left")
-            ttk.Combobox(png_settings, textvariable=self.png_level, values=list(range(10)), width=3, state="readonly").pack(side="left", padx=5)
-            ttk.Label(png_settings, text="Режим:").pack(side="left", padx=(12, 0))
-            ttk.Combobox(png_settings, textvariable=self.png_mode, values=list(PNG_MODES), width=27, state="readonly").pack(side="left", padx=5)
-            ttk.Label(png_settings, text="JPG: выше качество → обычно больше файл").pack(side="left", padx=10)
-            ttk.Label(outer, text=PNG_NOTE + " Уменьшение пикселей — отдельная настройка для обоих форматов.").pack(anchor="w")
-            experimental = ttk.Frame(outer)
-            experimental.pack(fill="x", pady=4)
-            ttk.Checkbutton(experimental, text="Эксперимент: PNG → JPG (с потерями)", variable=self.convert_png).pack(side="left")
-            ttk.Button(experimental, text="Фон прозрачности…", command=self.choose_background).pack(side="left", padx=6)
-            ttk.Label(experimental, textvariable=self.jpeg_background).pack(side="left")
-            ttk.Label(experimental, text="Применяется к выбранным PNG; качество — слайдер JPG.").pack(side="left", padx=10)
-            approval = ttk.Frame(outer)
-            approval.pack(fill="x", pady=6)
-            self.yes_button = ttk.Button(approval, text="Одобрить выбранные", command=lambda: self.approve(True))
-            self.yes_button.pack(side="left")
-            self.no_button = ttk.Button(approval, text="Снять одобрение", command=lambda: self.approve(False))
-            self.no_button.pack(side="left", padx=6)
-            ttk.Button(approval, text="Выбрать все видимые", command=lambda: self.tree.selection_set(self.tree.get_children())).pack(side="left")
-            self.commit_button = ttk.Button(approval, text="Применить → новый DOCX…", command=self.commit)
-            self.commit_button.pack(side="right")
-            compare = ttk.Frame(outer)
-            compare.pack(fill="x", pady=(4, 2))
-            ttk.Label(compare, textvariable=self.preview_title).pack(side="left")
-            ttk.Checkbutton(compare, text="Синхронизировать масштаб и прокрутку", variable=self.sync, command=self.sync_changed).pack(side="right")
-            self.notebook = ttk.Notebook(outer)
-            self.notebook.pack(fill="both", expand=True)
-            previews = ttk.Frame(self.notebook)
-            self.notebook.add(previews, text="Сравнение до / после")
+            self.tree.bind("<space>", self.toggle_current)
+            self.tree.bind("<Control-a>", lambda _: self.check_visible(True))
+
+            body = ttk.Frame(self.main_split, padding=(0, 10, 0, 0))
+            self.main_split.add(body, weight=3)
+            body.rowconfigure(0, weight=1)
+            body.columnconfigure(0, weight=1)
+            comparison = ttk.Frame(body)
+            comparison.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
+            comparison.columnconfigure(0, weight=1)
+            comparison.rowconfigure(1, weight=1)
+            compare_bar = ttk.Frame(comparison)
+            compare_bar.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+            compare_bar.columnconfigure(0, weight=1)
+            self.preview_label = ttk.Label(compare_bar, textvariable=self.preview_title, wraplength=480)
+            self.preview_label.grid(row=0, column=0, sticky="w")
+            ttk.Checkbutton(compare_bar, text="Общий масштаб и прокрутка", variable=self.sync,
+                            command=self.sync_changed).grid(row=0, column=1, sticky="e", padx=(8, 0))
+            previews = ttk.Frame(comparison)
+            previews.grid(row=1, column=0, sticky="nsew")
+            previews.rowconfigure(0, weight=1)
             self.canvases = []
-            for col, title in enumerate(["До", "После"]):
-                frame = ttk.LabelFrame(previews, text=title, padding=3)
-                frame.grid(row=0, column=col, sticky="nsew", padx=3)
-                previews.columnconfigure(col, weight=1)
-                controls = ttk.Frame(frame)
-                controls.grid(row=0, column=0, columnspan=2, sticky="ew", pady=3)
-                ttk.Button(controls, text="−", width=3, command=lambda i=col: self.step_zoom(i, -1)).pack(side="left")
-                zoom = ttk.Combobox(controls, textvariable=self.zooms[col], values=ZOOMS, width=10, state="readonly")
-                zoom.pack(side="left", padx=3)
-                zoom.bind("<<ComboboxSelected>>", lambda _, i=col: self.change_zoom(i))
-                ttk.Button(controls, text="+", width=3, command=lambda i=col: self.step_zoom(i, 1)).pack(side="left")
-                ttk.Label(frame, textvariable=self.preview_info[col]).grid(row=1, column=0, columnspan=2, sticky="w", pady=3)
-                canvas = tk.Canvas(frame, background="#e5e7eb", height=230, highlightthickness=0)
-                canvas.grid(row=2, column=0, sticky="nsew")
-                sx = ttk.Scrollbar(frame, orient="horizontal", command=lambda *a, i=col: self.pan(i, "x", *a))
+            canvas_bg = style.lookup("TFrame", "background") or root.cget("background")
+            for col, title in enumerate(["Оригинал", "Результат"]):
+                frame = ttk.LabelFrame(previews, text=title, padding=5)
+                frame.grid(row=0, column=col, sticky="nsew", padx=(0, 5) if col == 0 else (5, 0))
+                previews.columnconfigure(col, weight=1, uniform="preview")
+                frame.columnconfigure(0, weight=1)
+                frame.rowconfigure(1, weight=1)
+                ttk.Label(frame, textvariable=self.preview_info[col], wraplength=320).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+                canvas = tk.Canvas(frame, background=canvas_bg, height=230, width=220, highlightthickness=0)
+                canvas.grid(row=1, column=0, sticky="nsew")
                 sy = ttk.Scrollbar(frame, orient="vertical", command=lambda *a, i=col: self.pan(i, "y", *a))
-                sx.grid(row=3, column=0, sticky="ew")
-                sy.grid(row=2, column=1, sticky="ns")
+                sy.grid(row=1, column=1, sticky="ns")
+                sx = ttk.Scrollbar(frame, orient="horizontal", command=lambda *a, i=col: self.pan(i, "x", *a))
+                sx.grid(row=2, column=0, sticky="ew")
+                canvas.configure(xscrollcommand=sx.set, yscrollcommand=sy.set)
                 canvas.bind("<Control-MouseWheel>", lambda e, i=col: self.wheel_zoom(e, i))
                 canvas.bind("<Control-Button-4>", lambda e, i=col: self.wheel_zoom(e, i, 1))
                 canvas.bind("<Control-Button-5>", lambda e, i=col: self.wheel_zoom(e, i, -1))
                 canvas.bind("<Configure>", self.resize_preview)
-                canvas.configure(xscrollcommand=sx.set, yscrollcommand=sy.set)
-                frame.columnconfigure(0, weight=1)
-                frame.rowconfigure(2, weight=1)
                 self.canvases.append(canvas)
-            previews.rowconfigure(0, weight=1)
-            logs = ttk.Frame(self.notebook, padding=5)
-            self.notebook.add(logs, text="Журнал операций")
-            ttk.Label(logs, text=f"Автоматический журнал: {self.log_path}", wraplength=1050).pack(anchor="w")
-            ttk.Button(logs, text="Сохранить журнал как…", command=self.save_log).pack(anchor="w", pady=4)
+                controls = ttk.Frame(frame)
+                controls.grid(row=3, column=0, columnspan=2, pady=(6, 0))
+                ttk.Button(controls, text="−", width=3, command=lambda i=col: self.step_zoom(i, -1)).pack(side="left")
+                zoom = ttk.Combobox(controls, textvariable=self.zooms[col], values=ZOOMS, width=9, state="readonly")
+                zoom.pack(side="left", padx=4)
+                zoom.bind("<<ComboboxSelected>>", lambda _, i=col: self.change_zoom(i))
+                ttk.Button(controls, text="+", width=3, command=lambda i=col: self.step_zoom(i, 1)).pack(side="left")
+            decisions = ttk.Frame(comparison)
+            decisions.grid(row=2, column=0, sticky="ew", pady=(10, 0))
+            self.decision_label = ttk.Label(decisions, textvariable=self.decision, wraplength=700)
+            self.decision_label.pack(anchor="w", pady=(0, 6))
+            decision_buttons = ttk.Frame(decisions)
+            decision_buttons.pack(fill="x")
+            self.yes_button = ttk.Button(decision_buttons, text="✓ Одобрить результат", style="Primary.TButton", command=lambda: self.approve(True))
+            self.yes_button.pack(side="left")
+            self.no_button = ttk.Button(decision_buttons, text="Оставить оригинал", command=lambda: self.approve(False))
+            self.no_button.pack(side="left", padx=6)
+            self.bulk_button = ttk.Menubutton(decision_buttons, text="Для отмеченных ▾")
+            self.bulk_button.pack(side="right")
+            self.bulk_menu = tk.Menu(self.bulk_button, tearoff=False)
+            self.bulk_menu.add_command(label="Одобрить подходящие результаты", command=lambda: self.approve_checked(True))
+            self.bulk_menu.add_command(label="Оставить оригиналы", command=lambda: self.approve_checked(False))
+            self.bulk_button.configure(menu=self.bulk_menu)
+
+            sidebar = ttk.Frame(body, width=280)
+            sidebar.grid(row=0, column=1, sticky="ns")
+            sidebar.grid_propagate(False)
+            sidebar.rowconfigure(0, weight=1)
+            sidebar.columnconfigure(0, weight=1)
+            self.settings_canvas = tk.Canvas(sidebar, highlightthickness=0, width=260, background=canvas_bg)
+            self.settings_canvas.grid(row=0, column=0, sticky="nsew")
+            settings_scroll = ttk.Scrollbar(sidebar, orient="vertical", command=self.settings_canvas.yview)
+            settings_scroll.grid(row=0, column=1, sticky="ns")
+            self.settings_canvas.configure(yscrollcommand=settings_scroll.set)
+            settings = ttk.Frame(self.settings_canvas, padding=(5, 0, 10, 6))
+            settings_window = self.settings_canvas.create_window(0, 0, window=settings, anchor="nw")
+            settings.bind("<Configure>", lambda _: self.settings_canvas.configure(scrollregion=self.settings_canvas.bbox("all")))
+            self.settings_canvas.bind("<Configure>", lambda e: self.settings_canvas.itemconfigure(settings_window, width=e.width))
+            ttk.Label(settings, text="Настройки сжатия").pack(anchor="w", pady=(0, 12))
+            quality_bar = ttk.Frame(settings)
+            quality_bar.pack(fill="x")
+            ttk.Label(quality_bar, text="Качество JPG").pack(side="left")
+            ttk.Label(quality_bar, textvariable=self.quality_label).pack(side="right")
+            self.control(ttk.Scale(settings, variable=self.quality, from_=1, to=95, command=self.quality_changed)).pack(fill="x", pady=(4, 0))
+            ttk.Label(settings, text="Меньше файл ↔ выше качество").pack(anchor="w", pady=(0, 6))
+            preset = self.control(ttk.Combobox(settings, textvariable=self.profile, values=list(PROFILES), state="readonly"), "readonly")
+            preset.pack(fill="x", pady=(0, 12))
+            preset.bind("<<ComboboxSelected>>", lambda _: self.use_preset())
+            ttk.Label(settings, text="Максимальная сторона").pack(anchor="w", pady=(0, 5))
+            self.control(ttk.Combobox(settings, textvariable=self.edge, values=["Не уменьшать", "2560", "1920", "1280", "960"], state="readonly"), "readonly").pack(fill="x", pady=(0, 10))
+            png = self.collapsible(settings, "Настройки PNG")
+            ttk.Label(png, text="Уровень без потерь (0–9)").pack(anchor="w", pady=(0, 4))
+            level = self.control(ttk.Combobox(png, textvariable=self.png_level, values=list(range(10)), state="readonly"), "readonly")
+            level.pack(fill="x", pady=(0, 8))
+            self.png_controls.append(level)
+            ttk.Label(png, text="Цвета").pack(anchor="w", pady=(0, 4))
+            mode = self.control(ttk.Combobox(png, textvariable=self.png_mode, values=list(PNG_MODES), state="readonly"), "readonly")
+            mode.pack(fill="x")
+            self.png_controls.append(mode)
+            ttk.Label(png, text="Уменьшение палитры меняет цвета с потерями.", wraplength=235).pack(anchor="w", pady=(6, 0))
+            experimental = self.collapsible(settings, "Экспериментальные")
+            self.control(ttk.Checkbutton(experimental, text="PNG → JPG (с потерями)", variable=self.convert_png, command=self.update_actions)).pack(anchor="w")
+            self.background_button = self.control(ttk.Button(experimental, text="Фон прозрачности…", command=self.choose_background))
+            self.background_button.pack(fill="x", pady=(7, 3))
+            ttk.Label(experimental, textvariable=self.jpeg_background).pack(anchor="w")
+            ttk.Label(experimental, text="Качество — слайдер JPG. Уровень и палитра PNG не применяются.", wraplength=235).pack(anchor="w", pady=(6, 0))
+            ttk.Label(settings, text="Настройки применятся при следующем сжатии.", wraplength=235).pack(anchor="w", pady=(8, 0))
+            processing = ttk.Frame(sidebar, padding=(5, 10, 10, 0))
+            processing.grid(row=1, column=0, columnspan=2, sticky="ew")
+            ttk.Label(processing, textvariable=self.selection_info, wraplength=255).pack(anchor="w", pady=(0, 6))
+            self.compress_button = ttk.Button(processing, text="Сжать выбранные · 0", style="Primary.TButton", command=self.compress)
+            self.compress_button.pack(fill="x")
+            ttk.Label(processing, text="Повторное сжатие сбросит их одобрение.", wraplength=255).pack(anchor="w", pady=(5, 0))
+
+            status_bar = ttk.Frame(outer, padding=(0, 8, 0, 0))
+            status_bar.grid(row=3, column=0, sticky="ew")
+            status_bar.columnconfigure(0, weight=1)
+            self.progress = ttk.Progressbar(status_bar, mode="indeterminate")
+            self.progress.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 5))
+            self.status_label = ttk.Label(status_bar, textvariable=self.status, wraplength=850)
+            self.status_label.grid(row=1, column=0, sticky="w")
+            self.log_button = ttk.Button(status_bar, text="Журнал операций ▾", command=self.toggle_log)
+            self.log_button.grid(row=1, column=1, padx=(10, 0))
+            self.logs_frame = ttk.Frame(outer, padding=(0, 8, 0, 0))
+            self.logs_frame.columnconfigure(0, weight=1)
+            ttk.Label(self.logs_frame, text=f"Автоматический журнал: {self.log_path}", wraplength=900).grid(row=0, column=0, sticky="w")
+            ttk.Button(self.logs_frame, text="Сохранить журнал как…", command=self.save_log).grid(row=0, column=1, sticky="e", padx=(8, 0))
             from tkinter.scrolledtext import ScrolledText
-            self.log_text = ScrolledText(logs, height=12, wrap="word", state="disabled")
-            self.log_text.pack(fill="both", expand=True)
-            self.progress = ttk.Progressbar(outer, mode="indeterminate")
-            self.progress.pack(fill="x", pady=(8, 4))
-            ttk.Label(outer, textvariable=self.status, wraplength=1100).pack(anchor="w")
-            self.emit("Программа запущена. Версия 2.1 experimental. Журнал: " + str(self.log_path))
+            self.log_text = ScrolledText(self.logs_frame, height=6, wrap="word", state="disabled")
+            self.log_text.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+            footer = ttk.Frame(outer, padding=(0, 12, 0, 0))
+            footer.grid(row=5, column=0, sticky="ew")
+            footer.columnconfigure(0, weight=1)
+            ttk.Label(footer, textvariable=self.summary).grid(row=0, column=0, sticky="w")
+            ttk.Label(footer, text="Остальные изображения сохранятся в исходном виде").grid(row=1, column=0, sticky="w", pady=(2, 0))
+            self.commit_button = ttk.Button(footer, text="Сохранить копию · 0 изменений", style="Primary.TButton", command=self.commit)
+            self.commit_button.grid(row=0, column=1, rowspan=2, padx=(12, 0))
+            for var in (self.query, self.kind, self.state, self.minimum):
+                var.trace_add("write", lambda *_: self.refresh())
+            self.emit("Программа запущена. Версия 2.2. Журнал: " + str(self.log_path))
             root.report_callback_exception = self.callback_error
+            root.bind("<Configure>", self.resize_labels, add="+")
             root.after(100, self.poll)
+            root.after(120, self.initial_split)
+            self.refresh()
+
+        def control(self, widget, normal_state="normal"):
+            self.input_controls.append((widget, normal_state))
+            return widget
+
+        def collapsible(self, parent, title):
+            container = ttk.Frame(parent)
+            container.pack(fill="x", pady=(2, 5))
+            body = ttk.Frame(container, padding=(3, 6, 0, 8))
+            def toggle():
+                if body.winfo_manager():
+                    body.pack_forget()
+                    button.configure(text="▸ " + title)
+                else:
+                    body.pack(fill="x")
+                    button.configure(text="▾ " + title)
+            button = ttk.Button(container, text="▸ " + title, style="Section.TButton", command=toggle)
+            button.pack(fill="x")
+            return body
+
+        def initial_split(self):
+            if self.main_split.winfo_height() > 200:
+                self.main_split.sashpos(0, min(235, round(self.main_split.winfo_height() * .29)))
+
+        def resize_labels(self, event):
+            if event.widget is not self.root:
+                return
+            self.file_label.configure(wraplength=max(300, event.width - 270))
+            self.backup_label.configure(wraplength=max(300, event.width - 270))
+            self.status_label.configure(wraplength=max(300, event.width - 230))
+            self.preview_label.configure(wraplength=max(160, event.width - 650))
+            self.decision_label.configure(wraplength=max(300, event.width - 350))
+
+        def quality_changed(self, value):
+            quality = round(float(value))
+            self.quality_label.set(f"{quality} / 95")
+            self.profile.set(next((name for name, q in PROFILES.items() if q == quality), "Вручную"))
+
+        def toggle_log(self):
+            if self.logs_frame.winfo_manager():
+                self.logs_frame.grid_remove()
+                self.log_button.configure(text="Журнал операций ▾")
+            else:
+                self.logs_frame.grid(row=4, column=0, sticky="ew")
+                self.log_button.configure(text="Скрыть журнал ▴")
+
+        def current_picture(self):
+            return self.pictures[self.current] if self.current is not None and 0 <= self.current < len(self.pictures) else None
+
+        def can_approve(self, p):
+            return p is not None and p.result is not None and len(p.result) < len(p.original)
+
+        def decision_text(self, index):
+            p = self.pictures[index]
+            if p.approved:
+                return "✓ Одобрено"
+            if index in self.kept:
+                return "Оставлен оригинал"
+            if p.note.startswith("Ошибка:"):
+                return "Ошибка сжатия"
+            if p.result is not None:
+                return "Проверить" if self.can_approve(p) else "Размер не уменьшился"
+            return p.note
+
+        def update_actions(self):
+            checked = self.checked.intersection(range(len(self.pictures)))
+            visible = {int(i) for i in self.tree.get_children()}
+            hidden = len(checked - visible)
+            self.selection_info.set(f"Выбрано для обработки: {len(checked)}" + (f" (скрыто фильтром: {hidden})" if hidden else ""))
+            self.compress_button.configure(text=f"Сжать выбранные · {len(checked)}", state="normal" if checked and not self.busy else "disabled")
+            approved = [p for p in self.pictures if p.approved and self.can_approve(p)]
+            savings = sum(len(p.original)-len(p.result) for p in approved)
+            self.summary.set(f"Одобрено {len(approved)} из {len(self.pictures)} · экономия изображений: {size_text(savings)}")
+            count = len(approved)
+            noun = "изменение" if count % 10 == 1 and count % 100 != 11 else "изменения" if count % 10 in {2, 3, 4} and count % 100 not in {12, 13, 14} else "изменений"
+            self.commit_button.configure(text=f"Сохранить копию · {count} {noun}", state="normal" if count and not self.busy else "disabled")
+            p = self.current_picture()
+            self.yes_button.configure(state="normal" if self.can_approve(p) and not p.approved and not self.busy else "disabled")
+            self.no_button.configure(state="normal" if p is not None and p.result is not None and self.current not in self.kept and not self.busy else "disabled")
+            self.bulk_button.configure(state="normal" if checked and not self.busy else "disabled")
+            self.open_button.configure(state="disabled" if self.busy else "normal")
+            if p is None:
+                decision = "Выберите строку для сравнения и решения по результату."
+            elif p.approved:
+                decision = "✓ Одобрен — в отдельный DOCX попадёт результат."
+            elif self.current in self.kept:
+                decision = "Оставлен оригинал — результат не попадёт в файл."
+            elif p.note.startswith("Ошибка:"):
+                decision = p.note
+            elif p.result is None:
+                decision = "Результата пока нет. Отметьте изображение флажком и нажмите «Сжать выбранные»."
+            elif not self.can_approve(p):
+                decision = "Размер не уменьшился — при сохранении останется оригинал."
+            else:
+                decision = "Результат ещё не одобрен — при сохранении останется оригинал."
+            self.decision.set(decision)
+            for widget, normal_state in self.input_controls:
+                widget.configure(state="disabled" if self.busy else normal_state)
+            for widget in self.png_controls:
+                widget.configure(state="disabled" if self.busy or self.convert_png.get() else "readonly")
+            self.background_button.configure(state="normal" if self.convert_png.get() and not self.busy else "disabled")
+            for key, label in self.headings.items():
+                if key == "checked":
+                    all_checked = bool(visible) and visible.issubset(checked)
+                    self.tree.heading(key, text="☑" if all_checked else "☐")
+                else:
+                    self.tree.heading(key, text=label + ((" ↓" if self.descending else " ↑") if key == self.sort_key else ""))
+
+        def on_tree_select(self, _event=None):
+            if self.refreshing:
+                return
+            rows = self.tree.selection()
+            if rows:
+                self.current = int(rows[0])
+            self.update_actions()
+            self.preview()
+
+        def check_visible(self, value):
+            if self.busy:
+                return "break"
+            visible = {int(i) for i in self.tree.get_children()}
+            if value:
+                self.checked.update(visible)
+            else:
+                self.checked.difference_update(visible)
+            self.refresh()
+            return "break"
+
+        def toggle_visible(self):
+            visible = {int(i) for i in self.tree.get_children()}
+            self.check_visible(not visible.issubset(self.checked))
+
+        def toggle_current(self, _event=None):
+            if not self.busy and self.current is not None:
+                self.toggle_checked(self.current)
+            return "break"
+
+        def toggle_checked(self, index):
+            if index in self.checked:
+                self.checked.remove(index)
+            else:
+                self.checked.add(index)
+            self.refresh()
+
+        def approve_checked(self, value):
+            if self.busy:
+                return
+            for index in sorted(self.checked):
+                if index < len(self.pictures):
+                    self.set_approved(index, value)
+            self.refresh()
+            self.status.set("Решение применено к отмеченным изображениям; одобряются только уменьшенные результаты.")
 
         def use_preset(self):
-            value = PROFILES[self.profile.get()]
+            value = PROFILES.get(self.profile.get(), round(self.quality.get()))
             self.quality.set(value)
             self.quality_label.set(f"{value} / 95")
 
@@ -513,8 +764,7 @@ def main():
             if self.busy:
                 return
             self.busy = True
-            for button in (self.open_button, self.compress_button, self.commit_button, self.yes_button, self.no_button):
-                button.configure(state="disabled")
+            self.update_actions()
             self.progress.configure(mode="determinate" if total is not None else "indeterminate", value=0, maximum=total or 100)
             if total is None:
                 self.progress.start(15)
@@ -527,6 +777,7 @@ def main():
             threading.Thread(target=worker, daemon=True).start()
 
         def poll(self):
+            self.root.after(100, self.poll)
             for _ in range(200):
                 try:
                     done, result, error = self.events.get_nowait()
@@ -550,19 +801,17 @@ def main():
                     continue
                 self.busy = False
                 self.progress.stop()
-                for button in (self.open_button, self.compress_button, self.commit_button, self.yes_button, self.no_button):
-                    button.configure(state="normal")
                 if error:
                     self.status.set("Операция не выполнена. Исходный файл не изменён.")
                     messagebox.showerror("Ошибка", error)
                 else:
                     done(result)
-            self.root.after(100, self.poll)
+                self.update_actions()
 
         def open_file(self):
             if self.busy:
                 return
-            if self.pictures and any(p.result is not None for p in self.pictures):
+            if self.dirty and any(p.result is not None for p in self.pictures):
                 if not messagebox.askyesno("Открыть другой файл?", "Несохранённые результаты сжатия будут закрыты. Продолжить?"):
                     return
             filename = filedialog.askopenfilename(filetypes=[("Word DOCX", "*.docx")])
@@ -580,11 +829,18 @@ def main():
                 return backup, inspect_document(backup, self.emit)
             def done(result):
                 self.source, self.backup, self.pictures = source, result[0], result[1]
-                self.path.set(str(source))
+                self.checked.clear()
+                self.kept.clear()
+                self.current = None
+                self.dirty = False
+                self.preview_cache_key = None
+                self.path.set(f"{source.name} · {size_text(self.backup.stat().st_size)}")
+                self.backup_status.set("✓ Резервная копия создана в папке backups")
+                self.open_button.configure(text="Выбрать другой файл…")
                 self.query.set("")
                 self.minimum.set("0")
                 self.kind.set("Все форматы")
-                self.state.set("Все")
+                self.state.set("Все результаты")
                 self.refresh()
                 self.preview()
                 self.status.set(f"Изображений JPG/PNG: {len(self.pictures)}. Резервная копия: {self.backup}")
@@ -593,19 +849,22 @@ def main():
                     messagebox.showinfo("Изображения", "Доступных JPG/PNG нет. Другие форматы, анимация и повреждённые картинки пропускаются.")
             self.run(work, done)
 
-        def visible(self, p):
+        def visible(self, p, index=None):
             try:
                 minimum = max(0, float(self.minimum.get().replace(",", "."))) * 1024
             except ValueError:
                 minimum = 0
+            if index is None:
+                index = next((i for i, item in enumerate(self.pictures) if item is p), None)
             return (self.query.get().lower() in p.name.lower()
-                    and (self.kind.get() == "Все форматы" or p.format == self.kind.get())
+                    and (self.kind.get() == "Все форматы" or p.format == ("JPEG" if self.kind.get() == "JPG" else self.kind.get()))
                     and len(p.original) >= minimum
-                    and (self.state.get() == "Все"
+                    and (self.state.get() == "Все результаты"
                          or self.state.get() == "Одобрены" and p.approved
-                         or self.state.get() == "Не одобрены" and not p.approved
-                         or self.state.get() == "Сжаты" and p.result is not None
-                         or self.state.get() == "Без результата" and p.result is None))
+                         or self.state.get() == "Нужна проверка" and p.result is not None and not p.approved and index not in self.kept
+                         or self.state.get() == "Оставлен оригинал" and index in self.kept
+                         or self.state.get() == "Без результата" and p.result is None
+                         or self.state.get() == "Ошибки" and p.note.startswith("Ошибка:")))
 
         def sort(self, key):
             self.descending = not self.descending if key == self.sort_key else key in {"original", "result", "saving"}
@@ -613,66 +872,77 @@ def main():
             self.refresh()
 
         def refresh(self):
-            selected = set(self.tree.selection())
-            focus = self.tree.focus()
+            old_current = self.current
+            yview = self.tree.yview()
             def sort_value(index):
                 p = self.pictures[index]
-                return {"approved": p.approved, "name": p.name, "format": p.format,
-                        "dimensions": p.width * p.height, "original": len(p.original),
+                return {"checked": index in self.checked, "name": p.name, "original": len(p.original),
                         "result": len(p.result) if p.result is not None else -1,
                         "saving": (1 - len(p.result) / len(p.original)) if p.result else -1,
-                        "note": p.note}[self.sort_key]
-            indices = sorted((i for i, p in enumerate(self.pictures) if self.visible(p)), key=sort_value, reverse=self.descending)
+                        "decision": self.decision_text(index)}[self.sort_key]
+            indices = sorted((i for i, p in enumerate(self.pictures) if self.visible(p, i)), key=sort_value, reverse=self.descending)
+            self.refreshing = True
             self.tree.delete(*self.tree.get_children())
             for i in indices:
                 p = self.pictures[i]
                 saving = f"{100 * (1 - len(p.result) / len(p.original)):.1f}%" if p.result else "—"
                 display_format = f"{p.format}→{p.output_format}" if p.output_format != p.format else p.format
-                self.tree.insert("", "end", iid=str(i), values=("✓" if p.approved else "□", Path(p.name).name, display_format,
-                                 f"{p.width}×{p.height}", size_text(len(p.original)), size_text(len(p.result)) if p.result else "—", saving, p.note))
-            remaining = [str(i) for i in indices if str(i) in selected]
-            self.tree.selection_set(remaining)
-            if focus in remaining:
-                self.tree.focus(focus)
+                self.tree.insert("", "end", iid=str(i), values=("☑" if i in self.checked else "☐",
+                                 f"{Path(p.name).name} · {display_format}", size_text(len(p.original)),
+                                 size_text(len(p.result)) if p.result else "—", saving, self.decision_text(i)))
+            if self.current not in indices:
+                self.current = indices[0] if indices else None
+            if self.current is not None:
+                self.tree.selection_set(str(self.current))
+                self.tree.focus(str(self.current))
+            if yview:
+                self.tree.yview_moveto(yview[0])
+            self.refreshing = False
+            self.update_actions()
+            self.preview(preserve=old_current == self.current)
 
         def selected(self):
-            return [int(i) for i in self.tree.selection()]
+            return [self.current] if self.current is not None else []
 
         def click_check(self, event):
             if self.busy or self.tree.identify_region(event.x, event.y) != "cell":
                 return
             row = self.tree.identify_row(event.y)
             if row and self.tree.identify_column(event.x) == "#1":
-                p = self.pictures[int(row)]
-                self.tree.selection_set(row)
-                self.tree.focus(row)
-                self.set_approved(p, not p.approved)
-                self.refresh()
-                self.preview()
+                self.toggle_checked(int(row))
                 return "break"
 
-        def set_approved(self, p, value):
+        def set_approved(self, index, value):
+            p = self.pictures[index]
             old = p.approved
             if not value:
                 p.approved = False
-            elif p.result is not None and len(p.result) < len(p.original):
+                if p.result is not None:
+                    self.kept.add(index)
+                    self.dirty = True
+                    self.emit(f"Оставлен оригинал: {p.name}")
+            elif self.can_approve(p):
                 p.approved = True
+                self.kept.discard(index)
             if old != p.approved:
+                self.dirty = True
                 self.emit(f"{'Одобрено' if p.approved else 'Одобрение снято'}: {p.name}")
 
         def approve(self, value):
             if self.busy:
                 return
             for i in self.selected():
-                self.set_approved(self.pictures[i], value)
+                self.set_approved(i, value)
             self.refresh()
             count = sum(p.approved for p in self.pictures)
             self.status.set(f"Одобрено: {count}. Одобрить можно только результаты, которые меньше оригинала.")
 
         def compress(self):
-            indices = self.selected()
+            if self.busy:
+                return
+            indices = sorted(self.checked.intersection(range(len(self.pictures))))
             if not indices:
-                messagebox.showinfo("Выбор", "Выберите одну или несколько строк в списке.")
+                messagebox.showinfo("Выбор", "Отметьте флажками изображения для обработки. Нажатие строки открывает сравнение.")
                 return
             quality = round(self.quality.get())
             png_level = self.png_level.get()
@@ -683,6 +953,7 @@ def main():
             self.status.set(f"Сжатие выбранных изображений: {len(indices)}…")
             self.emit(f"Начато сжатие: {len(indices)} изображений; качество JPG={quality}; PNG уровень={png_level}, цветов={png_colors or 'без ограничения'}; макс. сторона={edge or 'без уменьшения'}")
             self.emit(f"Эксперимент PNG → JPG: {'включён' if convert_png else 'выключен'}; фон={background}. При конвертации настройки уровня и палитры PNG не применяются.")
+            self.dirty = True
             for i in indices:
                 p = self.pictures[i]
                 if p.approved:
@@ -690,6 +961,7 @@ def main():
                 p.approved = False
                 p.result = None
                 p.note = "В очереди"
+                self.kept.discard(i)
             self.refresh()
             def work():
                 errors = 0
@@ -730,13 +1002,14 @@ def main():
                 canvas.configure(scrollregion=(0, 0, 1, 1))
             indices = self.selected()
             if not indices:
-                self.preview_title.set("Выберите строку для сравнения")
+                self.preview_title.set("Нет изображений по текущим фильтрам" if self.pictures else "Выберите изображение для сравнения")
                 for title, var in zip(["До", "После"], self.preview_info):
                     var.set(f"{title}: —")
+                self.preview_cache_key = None
+                self.preview_cache = []
                 return
-            focus = self.tree.focus()
-            p = self.pictures[int(focus)] if focus and int(focus) in indices else self.pictures[indices[0]]
-            self.preview_title.set(f"{Path(p.name).name} • до: {size_text(len(p.original))} • после: {size_text(len(p.result)) if p.result else 'не обработано'}")
+            p = self.pictures[indices[0]]
+            self.preview_title.set(Path(p.name).name)
             self.root.update_idletasks()
             try:
                 cache_key = (id(p.original), id(p.result))
@@ -785,6 +1058,8 @@ def main():
                 self.emit("Ошибка предпросмотра:\n" + traceback.format_exc(), logging.ERROR)
 
         def commit(self):
+            if self.busy:
+                return
             approved = sum(p.approved for p in self.pictures)
             if not approved:
                 messagebox.showinfo("Одобрение", "Сначала отметьте подходящие результаты сжатия.")
@@ -801,6 +1076,7 @@ def main():
                 summary = f"Заменено изображений: {count}. Файл: {size_text(before)} → {size_text(after)}."
                 self.status.set(summary + " " + str(output))
                 self.emit(summary)
+                self.dirty = False
                 messagebox.showinfo("Сохранено", summary + f"\n\nРезультат: {output}\n\nРезервная копия: {self.backup}")
             self.run(lambda: commit_document(self.backup, output, self.pictures, self.source, self.emit), done)
 
@@ -808,7 +1084,7 @@ def main():
             if self.busy:
                 messagebox.showinfo("Подождите", "Дождитесь завершения текущей операции.")
                 return
-            if any(p.result is not None for p in self.pictures):
+            if self.dirty and any(p.result is not None for p in self.pictures):
                 if not messagebox.askyesno("Закрыть программу?", "Закрыть результаты сравнения? Уже сохранённые файлы останутся на диске."):
                     return
             self.emit("Программа закрыта.")
@@ -816,8 +1092,13 @@ def main():
                 handler.close()
             self.root.destroy()
 
+    return App
+
+
+def main():
+    import tkinter as tk
     root = tk.Tk()
-    App(root)
+    get_app_class()(root)
     root.mainloop()
 
 
