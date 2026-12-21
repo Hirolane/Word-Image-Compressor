@@ -196,12 +196,30 @@ class InterfaceTests(unittest.TestCase):
     def test_mouse_wheel_zoom_direction(self):
         from types import SimpleNamespace
         calls = []
-        self.app.step_zoom = lambda index, direction: calls.append((index, direction))
-        self.app.wheel_zoom(SimpleNamespace(delta=120), 0)
-        self.app.wheel_zoom(SimpleNamespace(delta=-120), 1)
-        self.app.wheel_zoom(SimpleNamespace(), 0, 1)
+        self.app.regular_zoom_step = tk.BooleanVar(master=self.interp, value=True)
+        self.app.step_zoom = lambda index, direction, **kwargs: calls.append((index, direction, kwargs))
+        self.app.wheel_zoom(SimpleNamespace(delta=120, x=20, y=30), 0)
+        self.app.wheel_zoom(SimpleNamespace(delta=-120, x=40, y=50), 1)
+        self.app.wheel_zoom(SimpleNamespace(x=1, y=2), 0, 1)
         self.app.wheel_zoom(SimpleNamespace(delta=0), 0)
-        self.assertEqual(calls, [(0, 1), (1, -1), (0, 1)])
+        self.assertEqual(calls, [(0, 1, {"anchor": (0, 20, 30), "regular": True}),
+                                 (1, -1, {"anchor": (1, 40, 50), "regular": True}),
+                                 (0, 1, {"anchor": (0, 1, 2), "regular": True})])
+
+    def test_regular_zoom_step_and_limits(self):
+        a = self.app
+        a.zooms = [tk.StringVar(master=self.interp, value="100%"), tk.StringVar(master=self.interp, value="100%")]
+        a.change_zoom = lambda index, anchor=None: None
+        a.step_zoom(0, 1, regular=True)
+        self.assertEqual(a.zooms[0].get(), "120%")
+        a.step_zoom(0, -1, regular=True)
+        self.assertEqual(a.zooms[0].get(), "100%")
+        a.zooms[0].set("800%")
+        a.step_zoom(0, 1, regular=True)
+        self.assertEqual(a.zooms[0].get(), "800%")
+        a.zooms[0].set("10%")
+        a.step_zoom(0, -1, regular=True)
+        self.assertEqual(a.zooms[0].get(), "10%")
 
     def test_settings_wheel_scrolls_in_both_directions(self):
         from types import SimpleNamespace

@@ -324,6 +324,7 @@ def get_app_class():
             self.zooms = [tk.StringVar(value="Вписать"), tk.StringVar(value="Вписать")]
             self.sync = tk.BooleanVar(value=True)
             self.compensate_zoom = tk.BooleanVar(value=False)
+            self.regular_zoom_step = tk.BooleanVar(value=False)
             self.preview_info = [tk.StringVar(value="—"), tk.StringVar(value="—")]
             self.preview_title = tk.StringVar(value="Выберите изображение для сравнения")
             self.decision = tk.StringVar(value="Результат можно одобрить после сжатия.")
@@ -411,6 +412,8 @@ def get_app_class():
                             command=self.sync_changed).pack(side="left", padx=(0, 8))
             ctk.CTkCheckBox(zoom_options, text="Компенсировать уменьшение", variable=self.compensate_zoom,
                             command=lambda: self.preview(preserve=True)).pack(side="left")
+            ctk.CTkCheckBox(compare_bar, text="Шаг колеса ×1,2", variable=self.regular_zoom_step).grid(
+                row=2, column=0, columnspan=3, sticky="e", pady=(2, 0))
             previews = ttk.Frame(comparison)
             previews.grid(row=1, column=0, sticky="nsew")
             previews.rowconfigure(0, weight=1)
@@ -802,26 +805,30 @@ def get_app_class():
                 self.zooms[1].set(self.zooms[0].get())
             self.preview(preserve=True)
 
-        def change_zoom(self, index):
+        def change_zoom(self, index, anchor=None):
             if self.sync.get():
                 self.zooms[1-index].set(self.zooms[index].get())
-            self.preview(preserve=True)
+            self.preview(preserve=True, anchor=anchor)
 
-        def step_zoom(self, index, direction):
+        def step_zoom(self, index, direction, anchor=None, regular=False):
             value = self.zooms[index].get()
             if value == "Вписать":
                 canvas = self.canvases[index]
                 value = f"{getattr(canvas, 'scale_percent', 100):.0f}%"
             current = float(value.rstrip("%"))
-            levels = [10, 25, 50, 75, 100, 150, 200, 400, 800]
-            choices = [v for v in levels if (v > current + 0.5 if direction > 0 else v < current - 0.5)]
-            new = (min(choices) if direction > 0 else max(choices)) if choices else (800 if direction > 0 else 10)
+            if regular:
+                new = min(800, max(10, round(current * (1.2 if direction > 0 else 1 / 1.2))))
+            else:
+                levels = [10, 25, 50, 75, 100, 150, 200, 400, 800]
+                choices = [v for v in levels if (v > current + 0.5 if direction > 0 else v < current - 0.5)]
+                new = (min(choices) if direction > 0 else max(choices)) if choices else (800 if direction > 0 else 10)
             self.zooms[index].set(f"{new}%")
-            self.change_zoom(index)
+            self.change_zoom(index, anchor=anchor)
 
         def wheel_zoom(self, event, index, direction=None):
             if direction is not None or event.delta:
-                self.step_zoom(index, direction if direction is not None else (1 if event.delta > 0 else -1))
+                self.step_zoom(index, direction if direction is not None else (1 if event.delta > 0 else -1),
+                               anchor=(index, event.x, event.y), regular=self.regular_zoom_step.get())
             return "break"
 
         def resize_preview(self, _event=None):
@@ -1109,7 +1116,7 @@ def get_app_class():
                 self.status.set(f"Обработано: {len(indices)}; ошибок: {errors}. Сравните результаты и отметьте подходящие. Подробности — в журнале.")
             self.run(work, done, total=len(indices))
 
-        def preview(self, preserve=False):
+        def preview(self, preserve=False, anchor=None):
             centers = []
             for canvas in self.canvases:
                 bounds = canvas.bbox("preview_image")
@@ -1118,6 +1125,15 @@ def get_app_class():
                                     (canvas.canvasy(canvas.winfo_height()/2) - bounds[1]) / max(1, bounds[3] - bounds[1])))
                 else:
                     centers.append((0.5, 0.5))
+            pointer = None
+            if anchor is not None:
+                source, px, py = anchor
+                canvas = self.canvases[source]
+                bounds = canvas.bbox("preview_image")
+                if bounds:
+                    pointer = ((canvas.canvasx(px) - bounds[0]) / max(1, bounds[2] - bounds[0]),
+                               (canvas.canvasy(py) - bounds[1]) / max(1, bounds[3] - bounds[1]),
+                               px / max(1, canvas.winfo_width()), py / max(1, canvas.winfo_height()))
             indices = self.selected()
             if not indices:
                 for canvas in self.canvases:
@@ -1175,7 +1191,8 @@ def get_app_class():
                     if target[0] * target[1] > 40_000_000:
                         canvas.delete("all")
                         canvas.configure(scrollregion=(0, 0, 1, 1))
-                        canvas.create_text(15, 25, text="Слишком большой предпросмотр. Уменьшите масштаб.", anchor="nw")
+                        canvas.create_text(15, 25, text="Предпросмотр больше 40 Мп. Уменьшите масштаб.",
+                                           anchor="nw", width=max(1, canvas.winfo_width() - 30))
                         continue
                     image = image.resize(target, Image.Resampling.LANCZOS)
                     photo = ImageTk.PhotoImage(image)
@@ -1187,9 +1204,13 @@ def get_app_class():
                     canvas.delete("all")
                     canvas.create_image(x, y, image=photo, anchor="nw", tags="preview_image")
                     canvas.configure(scrollregion=(0, 0, region_width, region_height))
-                    center = centers[0 if self.sync.get() else index] if preserve else (0.5, 0.5)
-                    canvas.xview_moveto(max(0, (x + center[0] * image.width - canvas.winfo_width() / 2) / region_width))
-                    canvas.yview_moveto(max(0, (y + center[1] * image.height - canvas.winfo_height() / 2) / region_height))
+                    if pointer is not None and (index == source or self.sync.get()):
+                        point_x, point_y, view_x, view_y = pointer
+                    else:
+                        point_x, point_y = centers[0 if self.sync.get() else index] if preserve else (0.5, 0.5)
+                        view_x = view_y = 0.5
+                    canvas.xview_moveto(max(0, (x + point_x * image.width - canvas.winfo_width() * view_x) / region_width))
+                    canvas.yview_moveto(max(0, (y + point_y * image.height - canvas.winfo_height() * view_y) / region_height))
                 self.photos = photos
             except Exception as exc:
                 self.preview_title.set(f"Предпросмотр недоступен: {exc}")
