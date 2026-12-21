@@ -429,6 +429,9 @@ def get_app_class():
                 canvas.bind("<MouseWheel>", lambda e, i=col: self.wheel_zoom(e, i))
                 canvas.bind("<Button-4>", lambda e, i=col: self.wheel_zoom(e, i, 1))
                 canvas.bind("<Button-5>", lambda e, i=col: self.wheel_zoom(e, i, -1))
+                canvas.bind("<ButtonPress-1>", lambda e, i=col: self.start_drag(e, i))
+                canvas.bind("<B1-Motion>", lambda e, i=col: self.drag_preview(e, i))
+                canvas.bind("<ButtonRelease-1>", lambda e, i=col: self.end_drag(e, i))
                 canvas.bind("<Configure>", self.resize_preview)
                 self.canvases.append(canvas)
                 controls = ttk.Frame(frame)
@@ -704,6 +707,22 @@ def get_app_class():
             for i in ([0, 1] if self.sync.get() else [index]):
                 canvas = self.canvases[i]
                 getattr(canvas, axis + "view")(*args)
+
+        def start_drag(self, event, index):
+            if not self.canvases[index].bbox("preview_image"):
+                return
+            self.drag_canvases = [self.canvases[i] for i in ([0, 1] if self.sync.get() else [index])]
+            for canvas in self.drag_canvases:
+                canvas.scan_mark(event.x, event.y)
+            self.canvases[index].configure(cursor="fleur")
+
+        def drag_preview(self, event, index):
+            for canvas in getattr(self, "drag_canvases", []):
+                canvas.scan_dragto(event.x, event.y, gain=1)
+
+        def end_drag(self, event, index):
+            self.drag_canvases = []
+            self.canvases[index].configure(cursor="")
 
         def sync_changed(self):
             if self.sync.get():

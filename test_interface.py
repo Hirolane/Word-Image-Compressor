@@ -179,6 +179,34 @@ class InterfaceTests(unittest.TestCase):
         self.app.wheel_zoom(SimpleNamespace(delta=0), 0)
         self.assertEqual(calls, [(0, 1), (1, -1), (0, 1)])
 
+    def test_drag_preview_respects_synchronization(self):
+        from types import SimpleNamespace
+        class Canvas(Widget):
+            def __init__(self):
+                super().__init__()
+                self.calls = []
+            def bbox(self, tag):
+                return (0, 0, 100, 100)
+            def scan_mark(self, x, y):
+                self.calls.append(("mark", x, y))
+            def scan_dragto(self, x, y, gain):
+                self.calls.append(("drag", x, y, gain))
+
+        a = self.app
+        a.canvases = [Canvas(), Canvas()]
+        a.sync = tk.BooleanVar(master=self.interp, value=True)
+        a.start_drag(SimpleNamespace(x=20, y=30), 0)
+        a.drag_preview(SimpleNamespace(x=25, y=40), 0)
+        a.end_drag(None, 0)
+        for canvas in a.canvases:
+            self.assertEqual(canvas.calls, [("mark", 20, 30), ("drag", 25, 40, 1)])
+        a.sync.set(False)
+        a.start_drag(SimpleNamespace(x=10, y=15), 1)
+        a.drag_preview(SimpleNamespace(x=12, y=16), 1)
+        a.end_drag(None, 1)
+        self.assertEqual(len(a.canvases[0].calls), 2)
+        self.assertEqual(a.canvases[1].calls[-2:], [("mark", 10, 15), ("drag", 12, 16, 1)])
+
     def test_hidden_checked_items_remain_explicit_and_are_processed(self):
         a = self.app
         a.query.set("two")
