@@ -405,10 +405,12 @@ def get_app_class():
             self.preview_label.grid(row=0, column=0, sticky="w")
             self.settings_button = ctk.CTkButton(compare_bar, text="Скрыть настройки ▸", width=140, command=self.toggle_settings)
             self.settings_button.grid(row=0, column=1, columnspan=2, sticky="e")
-            ctk.CTkCheckBox(compare_bar, text="Общий масштаб и прокрутка", variable=self.sync,
-                            command=self.sync_changed).grid(row=1, column=0, sticky="w", pady=(4, 0))
-            ctk.CTkCheckBox(compare_bar, text="Компенсировать уменьшение", variable=self.compensate_zoom,
-                            command=lambda: self.preview(preserve=True)).grid(row=1, column=1, columnspan=2, sticky="e", padx=(8, 0), pady=(4, 0))
+            zoom_options = ttk.Frame(compare_bar)
+            zoom_options.grid(row=1, column=0, columnspan=3, sticky="e", pady=(4, 0))
+            ctk.CTkCheckBox(zoom_options, text="Общий масштаб и прокрутка", variable=self.sync,
+                            command=self.sync_changed).pack(side="left", padx=(0, 8))
+            ctk.CTkCheckBox(zoom_options, text="Компенсировать уменьшение", variable=self.compensate_zoom,
+                            command=lambda: self.preview(preserve=True)).pack(side="left")
             previews = ttk.Frame(comparison)
             previews.grid(row=1, column=0, sticky="nsew")
             previews.rowconfigure(0, weight=1)
