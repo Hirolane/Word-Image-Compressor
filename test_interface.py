@@ -24,6 +24,8 @@ class Widget:
         self.options.update(options)
     def stop(self):
         pass
+    def grid_remove(self):
+        pass
     def focus_set(self):
         pass
 
@@ -258,6 +260,42 @@ class InterfaceTests(unittest.TestCase):
         a.process = SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=2 * 1024**2))
         a.update_memory()
         self.assertIn("2.00", a.memory_info.get())
+
+    def test_table_toggle_restores_sash_and_filters(self):
+        class Panel(Widget):
+            visible = True
+            def __str__(self):
+                return "table"
+            def grid_remove(self):
+                self.visible = False
+            def grid(self):
+                self.visible = True
+        class Split:
+            def __init__(self):
+                self.visible = True
+                self.position = 180
+            def panes(self):
+                return ("table", "body") if self.visible else ("body",)
+            def sashpos(self, index, *value):
+                if value:
+                    self.position = value[0]
+                return self.position
+            def forget(self, table):
+                self.visible = False
+            def insert(self, index, table, **kwargs):
+                self.visible = True
+        a = self.app
+        a.table, a.filters, a.main_split = Panel(), Panel(), Split()
+        a.table_button, a.canvases = Widget(), [Widget()]
+        a.root.after_idle = lambda callback: callback()
+        a.toggle_table()
+        self.assertFalse(a.main_split.visible)
+        self.assertFalse(a.filters.visible)
+        a.main_split.position = 300
+        a.toggle_table()
+        self.assertTrue(a.main_split.visible)
+        self.assertTrue(a.filters.visible)
+        self.assertEqual(a.main_split.position, 180)
 
     def test_drag_preview_respects_synchronization(self):
         from types import SimpleNamespace

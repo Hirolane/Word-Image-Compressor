@@ -343,17 +343,17 @@ def get_app_class():
             outer.columnconfigure(0, weight=1)
             outer.rowconfigure(2, weight=1)
 
-            bar = ttk.Frame(outer, padding=(0, 0, 0, 12))
+            bar = ttk.Frame(outer, padding=(0, 0, 0, 4))
             bar.grid(row=0, column=0, sticky="ew")
             bar.columnconfigure(0, weight=1)
-            self.file_label = ttk.Label(bar, textvariable=self.path, wraplength=800)
-            self.file_label.grid(row=0, column=0, sticky="w")
-            self.backup_label = ttk.Label(bar, textvariable=self.backup_status, wraplength=800)
-            self.backup_label.grid(row=1, column=0, sticky="w", pady=(3, 0))
+            self.file_label = ttk.Label(bar, textvariable=self.path, width=1)
+            self.file_label.grid(row=0, column=0, sticky="ew")
+            self.backup_label = ttk.Label(bar, textvariable=self.backup_status)
+            self.backup_label.grid(row=0, column=1, sticky="e", padx=(8, 0))
             self.open_button = ctk.CTkButton(bar, text="Выбрать Word-файл…", command=self.open_file)
-            self.open_button.grid(row=0, column=1, rowspan=2, padx=(12, 0), sticky="e")
+            self.open_button.grid(row=0, column=2, padx=(8, 0), sticky="e")
 
-            filters = ttk.Frame(outer, padding=(0, 0, 0, 8))
+            filters = self.filters = ttk.Frame(outer, padding=(0, 0, 0, 4))
             filters.grid(row=1, column=0, sticky="ew")
             filters.columnconfigure(1, weight=1)
             ttk.Label(filters, text="Найти:").grid(row=0, column=0, padx=(0, 6))
@@ -369,7 +369,8 @@ def get_app_class():
 
             self.main_split = ttk.Panedwindow(outer, orient="vertical")
             self.main_split.grid(row=2, column=0, sticky="nsew")
-            table = ttk.Frame(self.main_split)
+            table = self.table = ttk.Frame(self.main_split)
+            self.table_sash = None
             table.rowconfigure(0, weight=1)
             table.columnconfigure(0, weight=1)
             self.main_split.add(table, weight=1)
@@ -386,7 +387,6 @@ def get_app_class():
             sx = ttk.Scrollbar(table, orient="horizontal", command=self.tree.xview)
             sx.grid(row=1, column=0, sticky="ew")
             self.tree.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
-            ttk.Label(table, text="Флажки — для сжатия. Нажмите строку для сравнения. Пробел — переключить флажок.").grid(row=2, column=0, sticky="w", pady=(4, 8))
             self.tree.bind("<<TreeviewSelect>>", self.on_tree_select)
             self.tree.bind("<Button-1>", self.click_check)
             self.tree.bind("<space>", self.toggle_current)
@@ -396,7 +396,7 @@ def get_app_class():
                 self.tree.bind(f"<{key}>", self.arrow_key)
                 root.bind(f"<{key}>", self.arrow_key, add="+")
 
-            body = ttk.Frame(self.main_split, padding=(0, 10, 0, 0))
+            body = ttk.Frame(self.main_split, padding=(0, 3, 0, 0))
             self.main_split.add(body, weight=3)
             body.rowconfigure(0, weight=1)
             body.columnconfigure(0, weight=1)
@@ -405,42 +405,57 @@ def get_app_class():
             comparison.columnconfigure(0, weight=1)
             comparison.rowconfigure(1, weight=1)
             compare_bar = ttk.Frame(comparison)
-            compare_bar.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+            compare_bar.grid(row=0, column=0, sticky="ew", pady=(0, 3))
             compare_bar.columnconfigure(0, weight=1)
-            self.preview_label = ttk.Label(compare_bar, textvariable=self.preview_title, wraplength=480)
-            self.preview_label.grid(row=0, column=0, sticky="w")
-            self.settings_button = ctk.CTkButton(compare_bar, text="Скрыть настройки ▸", width=140, command=self.toggle_settings)
-            self.settings_button.grid(row=0, column=1, columnspan=2, sticky="e")
-            zoom_options = ttk.Frame(compare_bar)
-            zoom_options.grid(row=1, column=0, columnspan=3, sticky="e", pady=(4, 0))
-            ctk.CTkCheckBox(zoom_options, text="Общий масштаб и прокрутка", variable=self.sync,
-                            command=self.sync_changed).pack(side="left", padx=(0, 8))
-            ctk.CTkCheckBox(zoom_options, text="Компенсировать уменьшение", variable=self.compensate_zoom,
-                            command=lambda: self.preview(preserve=True)).pack(side="left")
-            extra_options = ttk.Frame(compare_bar)
-            extra_options.grid(row=2, column=0, columnspan=3, sticky="e", pady=(2, 0))
-            ttk.Label(extra_options, textvariable=self.memory_info).pack(side="left", padx=(0, 10))
-            ctk.CTkCheckBox(extra_options, text="Шаг колеса ×1,2", variable=self.regular_zoom_step).pack(side="left", padx=(0, 8))
-            ctk.CTkCheckBox(extra_options, text="Лимит 40 Мп", variable=self.limit_preview,
-                            command=lambda: self.preview(preserve=True)).pack(side="left")
+            self.preview_label = ttk.Label(compare_bar, textvariable=self.preview_title, width=1)
+            self.preview_label.grid(row=0, column=0, sticky="ew")
+            ctk.CTkCheckBox(compare_bar, text="Общий", variable=self.sync, width=70,
+                            command=self.sync_changed).grid(row=0, column=1, padx=(4, 0))
+            ctk.CTkCheckBox(compare_bar, text="Компенсация", variable=self.compensate_zoom, width=105,
+                            command=lambda: self.preview(preserve=True)).grid(row=0, column=2, padx=(4, 0))
+            ttk.Label(compare_bar, textvariable=self.memory_info).grid(row=0, column=3, padx=(6, 0))
+            options_button = ttk.Menubutton(compare_bar, text="Просмотр ▾", width=9)
+            options_button.grid(row=0, column=4, padx=(6, 0))
+            options_menu = tk.Menu(options_button, tearoff=False)
+            options_menu.add_checkbutton(label="Шаг колеса ×1,2", variable=self.regular_zoom_step)
+            options_menu.add_checkbutton(label="Лимит 40 Мп", variable=self.limit_preview,
+                                         command=lambda: self.preview(preserve=True))
+            options_menu.add_separator()
+            options_menu.add_command(label="Справка по выбору", command=lambda: messagebox.showinfo(
+                "Выбор изображений", "Флажки — для сжатия. Нажмите строку для сравнения. Пробел переключает флажок; Ctrl+A отмечает видимые строки, Shift выбирает диапазон."))
+            options_button.configure(menu=options_menu)
+            self.table_button = ctk.CTkButton(compare_bar, text="Список ▴", width=70, command=self.toggle_table)
+            self.table_button.grid(row=0, column=5, padx=(6, 0))
+            self.settings_button = ctk.CTkButton(compare_bar, text="Настройки ▸", width=90, command=self.toggle_settings)
+            self.settings_button.grid(row=0, column=6, padx=(6, 0))
             previews = ttk.Frame(comparison)
             previews.grid(row=1, column=0, sticky="nsew")
             previews.rowconfigure(0, weight=1)
             self.canvases = []
             canvas_bg = style.lookup("TFrame", "background") or root.cget("background")
             for col, title in enumerate(["Оригинал", "Результат"]):
-                frame = ttk.LabelFrame(previews, text=title, padding=5)
+                frame = ttk.Frame(previews, padding=3, relief="groove", borderwidth=1)
                 frame.grid(row=0, column=col, sticky="nsew", padx=(0, 5) if col == 0 else (5, 0))
                 previews.columnconfigure(col, weight=1, uniform="preview")
                 frame.columnconfigure(0, weight=1)
-                frame.rowconfigure(1, weight=1)
-                ttk.Label(frame, textvariable=self.preview_info[col], wraplength=320).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+                frame.rowconfigure(2, weight=1)
+                header = ttk.Frame(frame)
+                header.grid(row=0, column=0, columnspan=2, sticky="ew")
+                ttk.Label(header, text=title).pack(side="left")
+                controls = ttk.Frame(header)
+                controls.pack(side="right")
+                ctk.CTkButton(controls, text="−", width=32, height=24, command=lambda i=col: self.step_zoom(i, -1)).pack(side="left")
+                zoom = ttk.Combobox(controls, textvariable=self.zooms[col], values=ZOOMS, width=9, state="readonly")
+                zoom.pack(side="left", padx=4)
+                zoom.bind("<<ComboboxSelected>>", lambda _, i=col: self.change_zoom(i))
+                ctk.CTkButton(controls, text="+", width=32, height=24, command=lambda i=col: self.step_zoom(i, 1)).pack(side="left")
+                ttk.Label(frame, textvariable=self.preview_info[col], wraplength=320).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 2))
                 canvas = tk.Canvas(frame, background=canvas_bg, height=230, width=220, highlightthickness=0)
-                canvas.grid(row=1, column=0, sticky="nsew")
+                canvas.grid(row=2, column=0, sticky="nsew")
                 sy = ttk.Scrollbar(frame, orient="vertical", command=lambda *a, i=col: self.pan(i, "y", *a))
-                sy.grid(row=1, column=1, sticky="ns")
+                sy.grid(row=2, column=1, sticky="ns")
                 sx = ttk.Scrollbar(frame, orient="horizontal", command=lambda *a, i=col: self.pan(i, "x", *a))
-                sx.grid(row=2, column=0, sticky="ew")
+                sx.grid(row=3, column=0, sticky="ew")
                 canvas.configure(xscrollcommand=sx.set, yscrollcommand=sy.set)
                 canvas.bind("<Control-MouseWheel>", lambda e, i=col: self.wheel_zoom(e, i))
                 canvas.bind("<Control-Button-4>", lambda e, i=col: self.wheel_zoom(e, i, 1))
@@ -453,17 +468,10 @@ def get_app_class():
                 canvas.bind("<ButtonRelease-1>", lambda e, i=col: self.end_drag(e, i))
                 canvas.bind("<Configure>", self.resize_preview)
                 self.canvases.append(canvas)
-                controls = ttk.Frame(frame)
-                controls.grid(row=3, column=0, columnspan=2, pady=(6, 0))
-                ctk.CTkButton(controls, text="−", width=32, command=lambda i=col: self.step_zoom(i, -1)).pack(side="left")
-                zoom = ttk.Combobox(controls, textvariable=self.zooms[col], values=ZOOMS, width=9, state="readonly")
-                zoom.pack(side="left", padx=4)
-                zoom.bind("<<ComboboxSelected>>", lambda _, i=col: self.change_zoom(i))
-                ctk.CTkButton(controls, text="+", width=32, command=lambda i=col: self.step_zoom(i, 1)).pack(side="left")
             decisions = ttk.Frame(comparison)
-            decisions.grid(row=2, column=0, sticky="ew", pady=(10, 0))
+            decisions.grid(row=2, column=0, sticky="ew", pady=(3, 0))
             self.decision_label = ttk.Label(decisions, textvariable=self.decision, wraplength=700)
-            self.decision_label.pack(anchor="w", pady=(0, 6))
+            self.decision_label.pack(anchor="w", pady=(0, 2))
             decision_buttons = ttk.Frame(decisions)
             decision_buttons.pack(fill="x")
             self.yes_button = ctk.CTkButton(decision_buttons, text="✓ Одобрить результат", command=lambda: self.approve(True))
@@ -531,15 +539,19 @@ def get_app_class():
             self.compress_button.pack(fill="x")
             ttk.Label(processing, text="Повторное сжатие сбросит их одобрение.", wraplength=255).pack(anchor="w", pady=(5, 0))
 
-            status_bar = ttk.Frame(outer, padding=(0, 8, 0, 0))
+            status_bar = ttk.Frame(outer, padding=(0, 4, 0, 0))
             status_bar.grid(row=3, column=0, sticky="ew")
             status_bar.columnconfigure(0, weight=1)
             self.progress = ttk.Progressbar(status_bar, mode="indeterminate")
-            self.progress.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 5))
-            self.status_label = ttk.Label(status_bar, textvariable=self.status, wraplength=850)
-            self.status_label.grid(row=1, column=0, sticky="w")
-            self.log_button = ctk.CTkButton(status_bar, text="Журнал операций ▾", command=self.toggle_log)
-            self.log_button.grid(row=1, column=1, padx=(10, 0))
+            self.progress.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 3))
+            self.progress.grid_remove()
+            self.status_label = ttk.Label(status_bar, textvariable=self.status, width=1)
+            self.status_label.grid(row=1, column=0, sticky="ew")
+            ttk.Label(status_bar, textvariable=self.summary).grid(row=1, column=1, padx=(8, 0))
+            self.log_button = ctk.CTkButton(status_bar, text="Журнал ▾", width=90, command=self.toggle_log)
+            self.log_button.grid(row=1, column=2, padx=(8, 0))
+            self.commit_button = ctk.CTkButton(status_bar, text="Сохранить копию · 0 изменений", command=self.commit)
+            self.commit_button.grid(row=1, column=3, padx=(8, 0))
             self.logs_frame = ttk.Frame(outer, padding=(0, 8, 0, 0))
             self.logs_frame.columnconfigure(0, weight=1)
             ttk.Label(self.logs_frame, text=f"Автоматический журнал: {self.log_path}", wraplength=900).grid(row=0, column=0, sticky="w")
@@ -547,13 +559,6 @@ def get_app_class():
             from tkinter.scrolledtext import ScrolledText
             self.log_text = ScrolledText(self.logs_frame, height=6, wrap="word", state="disabled")
             self.log_text.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-            footer = ttk.Frame(outer, padding=(0, 12, 0, 0))
-            footer.grid(row=5, column=0, sticky="ew")
-            footer.columnconfigure(0, weight=1)
-            ttk.Label(footer, textvariable=self.summary).grid(row=0, column=0, sticky="w")
-            ttk.Label(footer, text="Остальные изображения сохранятся в исходном виде").grid(row=1, column=0, sticky="w", pady=(2, 0))
-            self.commit_button = ctk.CTkButton(footer, text="Сохранить копию · 0 изменений", command=self.commit)
-            self.commit_button.grid(row=0, column=1, rowspan=2, padx=(12, 0))
             for var in (self.query, self.kind, self.state, self.minimum):
                 var.trace_add("write", lambda *_: self.refresh())
             self.emit("Программа запущена. Версия 2.2. Журнал: " + str(self.log_path))
@@ -578,10 +583,27 @@ def get_app_class():
         def toggle_settings(self):
             if self.sidebar.winfo_manager():
                 self.sidebar.grid_remove()
-                self.settings_button.configure(text="Показать настройки ◂")
+                self.settings_button.configure(text="Настройки ◂")
             else:
                 self.sidebar.grid()
-                self.settings_button.configure(text="Скрыть настройки ▸")
+                self.settings_button.configure(text="Настройки ▸")
+
+        def toggle_table(self):
+            if str(self.table) in self.main_split.panes():
+                self.table_sash = self.main_split.sashpos(0)
+                self.main_split.forget(self.table)
+                self.filters.grid_remove()
+                self.table_button.configure(text="Список ▾")
+                self.canvases[0].focus_set()
+            else:
+                self.filters.grid()
+                self.main_split.insert(0, self.table, weight=1)
+                self.table_button.configure(text="Список ▴")
+                self.root.after_idle(self.restore_table_sash)
+
+        def restore_table_sash(self):
+            if self.table_sash is not None and str(self.table) in self.main_split.panes():
+                self.main_split.sashpos(0, self.table_sash)
 
         def bind_settings_wheel(self, widget):
             # Bind the actual Tk children of CustomTkinter controls as well.
@@ -630,16 +652,12 @@ def get_app_class():
             return body
 
         def initial_split(self):
-            if self.main_split.winfo_height() > 200:
+            if len(self.main_split.panes()) > 1 and self.main_split.winfo_height() > 200:
                 self.main_split.sashpos(0, min(235, round(self.main_split.winfo_height() * .29)))
 
         def resize_labels(self, event):
             if event.widget is not self.root:
                 return
-            self.file_label.configure(wraplength=max(300, event.width - 270))
-            self.backup_label.configure(wraplength=max(300, event.width - 270))
-            self.status_label.configure(wraplength=max(300, event.width - 230))
-            self.preview_label.configure(wraplength=max(160, event.width - 650))
             self.decision_label.configure(wraplength=max(300, event.width - 350))
 
         def quality_changed(self, value):
@@ -650,10 +668,10 @@ def get_app_class():
         def toggle_log(self):
             if self.logs_frame.winfo_manager():
                 self.logs_frame.grid_remove()
-                self.log_button.configure(text="Журнал операций ▾")
+                self.log_button.configure(text="Журнал ▾")
             else:
                 self.logs_frame.grid(row=4, column=0, sticky="ew")
-                self.log_button.configure(text="Скрыть журнал ▴")
+                self.log_button.configure(text="Журнал ▴")
 
         def current_picture(self):
             return self.pictures[self.current] if self.current is not None and 0 <= self.current < len(self.pictures) else None
@@ -888,6 +906,7 @@ def get_app_class():
                 return
             self.busy = True
             self.update_actions()
+            self.progress.grid()
             self.progress.configure(mode="determinate" if total is not None else "indeterminate", value=0, maximum=total or 100)
             if total is None:
                 self.progress.start(15)
@@ -924,6 +943,7 @@ def get_app_class():
                     continue
                 self.busy = False
                 self.progress.stop()
+                self.progress.grid_remove()
                 if error:
                     self.status.set("Операция не выполнена. Исходный файл не изменён.")
                     messagebox.showerror("Ошибка", error)
@@ -1193,11 +1213,15 @@ def get_app_class():
                     if data is None:
                         self.preview_info[index].set("После: ещё не обработано")
                         canvas.delete("all")
-                        canvas.configure(scrollregion=(0, 0, 1, 1))
+                        canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), canvas.winfo_height()))
+                        canvas.xview_moveto(0)
+                        canvas.yview_moveto(0)
                         canvas.preview_bounds = None
                         canvas.preview_source = None
                         self.photos[index] = None
-                        canvas.create_text(20, 25, text="Сначала нажмите «Сжать выбранные»", anchor="nw")
+                        canvas.create_text(canvas.winfo_width() / 2, canvas.winfo_height() / 2,
+                                           text="Сначала нажмите «Сжать выбранные»",
+                                           width=max(1, canvas.winfo_width() - 20))
                         continue
                     with Image.open(io.BytesIO(data)) as original:
                         resolution = f"{original.format} • {original.width}×{original.height} пикс."
