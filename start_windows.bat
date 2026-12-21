@@ -11,7 +11,7 @@ goto dependencies
 python -m venv .venv
 if errorlevel 1 goto error
 :dependencies
-".venv\Scripts\python.exe" -c "from PIL import Image" >nul 2>nul
+".venv\Scripts\python.exe" -c "from PIL import Image; import customtkinter" >nul 2>nul
 if not errorlevel 1 goto run
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto error
@@ -22,6 +22,6 @@ exit /b 0
 :error
 echo.
 echo Could not start. Install Python 3.10+ with Tcl/Tk, then try again.
-echo On first start, an internet connection is required to install Pillow.
+echo On first start, an internet connection is required to install dependencies.
 pause
 exit /b 1

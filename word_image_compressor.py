@@ -268,8 +268,8 @@ def size_text(size: int) -> str:
 
 def get_app_class():
     import tkinter as tk
+    import customtkinter as ctk
     from tkinter import ttk, filedialog, messagebox
-    from tkinter import font as tkfont
     from PIL import ImageTk
 
     class App:
@@ -328,10 +328,6 @@ def get_app_class():
             self.selection_info = tk.StringVar(value="Выбрано для обработки: 0")
             self.summary = tk.StringVar(value="Одобрено 0 из 0")
             style = ttk.Style(root)
-            self.primary_font = tkfont.nametofont("TkDefaultFont").copy()
-            self.primary_font.configure(weight="bold")
-            style.configure("Primary.TButton", padding=(12, 7), font=self.primary_font)
-            style.configure("Section.TButton", anchor="w", padding=(4, 6))
             outer = ttk.Frame(root, padding=12)
             outer.grid(row=0, column=0, sticky="nsew")
             root.columnconfigure(0, weight=1)
@@ -346,14 +342,14 @@ def get_app_class():
             self.file_label.grid(row=0, column=0, sticky="w")
             self.backup_label = ttk.Label(bar, textvariable=self.backup_status, wraplength=800)
             self.backup_label.grid(row=1, column=0, sticky="w", pady=(3, 0))
-            self.open_button = ttk.Button(bar, text="Выбрать Word-файл…", command=self.open_file)
+            self.open_button = ctk.CTkButton(bar, text="Выбрать Word-файл…", command=self.open_file)
             self.open_button.grid(row=0, column=1, rowspan=2, padx=(12, 0), sticky="e")
 
             filters = ttk.Frame(outer, padding=(0, 0, 0, 8))
             filters.grid(row=1, column=0, sticky="ew")
             filters.columnconfigure(1, weight=1)
             ttk.Label(filters, text="Найти:").grid(row=0, column=0, padx=(0, 6))
-            self.search_entry = ttk.Entry(filters, textvariable=self.query, width=22)
+            self.search_entry = ctk.CTkEntry(filters, textvariable=self.query, width=160)
             self.search_entry.grid(row=0, column=1, sticky="ew", padx=(0, 10))
             self.kind_combo = ttk.Combobox(filters, textvariable=self.kind,
                 values=["Все форматы", "JPG", "PNG"], state="readonly", width=12)
@@ -361,7 +357,7 @@ def get_app_class():
             ttk.Combobox(filters, textvariable=self.state, values=["Все результаты", "Нужна проверка", "Одобрены",
                 "Оставлен оригинал", "Без результата", "Ошибки"], state="readonly", width=20).grid(row=0, column=3, padx=(0, 10))
             ttk.Label(filters, text="От КБ:").grid(row=0, column=4, padx=(0, 5))
-            ttk.Entry(filters, textvariable=self.minimum, width=7).grid(row=0, column=5)
+            ctk.CTkEntry(filters, textvariable=self.minimum, width=65).grid(row=0, column=5)
 
             self.main_split = ttk.Panedwindow(outer, orient="vertical")
             self.main_split.grid(row=2, column=0, sticky="nsew")
@@ -401,7 +397,7 @@ def get_app_class():
             compare_bar.columnconfigure(0, weight=1)
             self.preview_label = ttk.Label(compare_bar, textvariable=self.preview_title, wraplength=480)
             self.preview_label.grid(row=0, column=0, sticky="w")
-            ttk.Checkbutton(compare_bar, text="Общий масштаб и прокрутка", variable=self.sync,
+            ctk.CTkCheckBox(compare_bar, text="Общий масштаб и прокрутка", variable=self.sync,
                             command=self.sync_changed).grid(row=0, column=1, sticky="e", padx=(8, 0))
             previews = ttk.Frame(comparison)
             previews.grid(row=1, column=0, sticky="nsew")
@@ -429,20 +425,20 @@ def get_app_class():
                 self.canvases.append(canvas)
                 controls = ttk.Frame(frame)
                 controls.grid(row=3, column=0, columnspan=2, pady=(6, 0))
-                ttk.Button(controls, text="−", width=3, command=lambda i=col: self.step_zoom(i, -1)).pack(side="left")
+                ctk.CTkButton(controls, text="−", width=32, command=lambda i=col: self.step_zoom(i, -1)).pack(side="left")
                 zoom = ttk.Combobox(controls, textvariable=self.zooms[col], values=ZOOMS, width=9, state="readonly")
                 zoom.pack(side="left", padx=4)
                 zoom.bind("<<ComboboxSelected>>", lambda _, i=col: self.change_zoom(i))
-                ttk.Button(controls, text="+", width=3, command=lambda i=col: self.step_zoom(i, 1)).pack(side="left")
+                ctk.CTkButton(controls, text="+", width=32, command=lambda i=col: self.step_zoom(i, 1)).pack(side="left")
             decisions = ttk.Frame(comparison)
             decisions.grid(row=2, column=0, sticky="ew", pady=(10, 0))
             self.decision_label = ttk.Label(decisions, textvariable=self.decision, wraplength=700)
             self.decision_label.pack(anchor="w", pady=(0, 6))
             decision_buttons = ttk.Frame(decisions)
             decision_buttons.pack(fill="x")
-            self.yes_button = ttk.Button(decision_buttons, text="✓ Одобрить результат", style="Primary.TButton", command=lambda: self.approve(True))
+            self.yes_button = ctk.CTkButton(decision_buttons, text="✓ Одобрить результат", command=lambda: self.approve(True))
             self.yes_button.pack(side="left")
-            self.no_button = ttk.Button(decision_buttons, text="Оставить оригинал", command=lambda: self.approve(False))
+            self.no_button = ctk.CTkButton(decision_buttons, text="Оставить оригинал", command=lambda: self.approve(False))
             self.no_button.pack(side="left", padx=6)
             self.bulk_button = ttk.Menubutton(decision_buttons, text="Для отмеченных ▾")
             self.bulk_button.pack(side="right")
@@ -470,7 +466,7 @@ def get_app_class():
             quality_bar.pack(fill="x")
             ttk.Label(quality_bar, text="Качество JPG").pack(side="left")
             ttk.Label(quality_bar, textvariable=self.quality_label).pack(side="right")
-            self.control(ttk.Scale(settings, variable=self.quality, from_=1, to=95, command=self.quality_changed)).pack(fill="x", pady=(4, 0))
+            self.control(ctk.CTkSlider(settings, variable=self.quality, from_=1, to=95, command=self.quality_changed)).pack(fill="x", pady=(4, 0))
             ttk.Label(settings, text="Меньше файл ↔ выше качество").pack(anchor="w", pady=(0, 6))
             preset = self.control(ttk.Combobox(settings, textvariable=self.profile, values=list(PROFILES), state="readonly"), "readonly")
             preset.pack(fill="x", pady=(0, 12))
@@ -488,8 +484,8 @@ def get_app_class():
             self.png_controls.append(mode)
             ttk.Label(png, text="Уменьшение палитры меняет цвета с потерями.", wraplength=235).pack(anchor="w", pady=(6, 0))
             experimental = self.collapsible(settings, "Экспериментальные")
-            self.control(ttk.Checkbutton(experimental, text="PNG → JPG (с потерями)", variable=self.convert_png, command=self.update_actions)).pack(anchor="w")
-            self.background_button = self.control(ttk.Button(experimental, text="Фон прозрачности…", command=self.choose_background))
+            self.control(ctk.CTkCheckBox(experimental, text="PNG → JPG (с потерями)", variable=self.convert_png, command=self.update_actions)).pack(anchor="w")
+            self.background_button = self.control(ctk.CTkButton(experimental, text="Фон прозрачности…", command=self.choose_background))
             self.background_button.pack(fill="x", pady=(7, 3))
             ttk.Label(experimental, textvariable=self.jpeg_background).pack(anchor="w")
             ttk.Label(experimental, text="Качество — слайдер JPG. Уровень и палитра PNG не применяются.", wraplength=235).pack(anchor="w", pady=(6, 0))
@@ -497,7 +493,7 @@ def get_app_class():
             processing = ttk.Frame(sidebar, padding=(5, 10, 10, 0))
             processing.grid(row=1, column=0, columnspan=2, sticky="ew")
             ttk.Label(processing, textvariable=self.selection_info, wraplength=255).pack(anchor="w", pady=(0, 6))
-            self.compress_button = ttk.Button(processing, text="Сжать выбранные · 0", style="Primary.TButton", command=self.compress)
+            self.compress_button = ctk.CTkButton(processing, text="Сжать выбранные · 0", command=self.compress)
             self.compress_button.pack(fill="x")
             ttk.Label(processing, text="Повторное сжатие сбросит их одобрение.", wraplength=255).pack(anchor="w", pady=(5, 0))
 
@@ -508,12 +504,12 @@ def get_app_class():
             self.progress.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 5))
             self.status_label = ttk.Label(status_bar, textvariable=self.status, wraplength=850)
             self.status_label.grid(row=1, column=0, sticky="w")
-            self.log_button = ttk.Button(status_bar, text="Журнал операций ▾", command=self.toggle_log)
+            self.log_button = ctk.CTkButton(status_bar, text="Журнал операций ▾", command=self.toggle_log)
             self.log_button.grid(row=1, column=1, padx=(10, 0))
             self.logs_frame = ttk.Frame(outer, padding=(0, 8, 0, 0))
             self.logs_frame.columnconfigure(0, weight=1)
             ttk.Label(self.logs_frame, text=f"Автоматический журнал: {self.log_path}", wraplength=900).grid(row=0, column=0, sticky="w")
-            ttk.Button(self.logs_frame, text="Сохранить журнал как…", command=self.save_log).grid(row=0, column=1, sticky="e", padx=(8, 0))
+            ctk.CTkButton(self.logs_frame, text="Сохранить журнал как…", command=self.save_log).grid(row=0, column=1, sticky="e", padx=(8, 0))
             from tkinter.scrolledtext import ScrolledText
             self.log_text = ScrolledText(self.logs_frame, height=6, wrap="word", state="disabled")
             self.log_text.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
@@ -522,7 +518,7 @@ def get_app_class():
             footer.columnconfigure(0, weight=1)
             ttk.Label(footer, textvariable=self.summary).grid(row=0, column=0, sticky="w")
             ttk.Label(footer, text="Остальные изображения сохранятся в исходном виде").grid(row=1, column=0, sticky="w", pady=(2, 0))
-            self.commit_button = ttk.Button(footer, text="Сохранить копию · 0 изменений", style="Primary.TButton", command=self.commit)
+            self.commit_button = ctk.CTkButton(footer, text="Сохранить копию · 0 изменений", command=self.commit)
             self.commit_button.grid(row=0, column=1, rowspan=2, padx=(12, 0))
             for var in (self.query, self.kind, self.state, self.minimum):
                 var.trace_add("write", lambda *_: self.refresh())
@@ -548,7 +544,7 @@ def get_app_class():
                 else:
                     body.pack(fill="x")
                     button.configure(text="▾ " + title)
-            button = ttk.Button(container, text="▸ " + title, style="Section.TButton", command=toggle)
+            button = ctk.CTkButton(container, text="▸ " + title, command=toggle)
             button.pack(fill="x")
             return body
 
@@ -1096,8 +1092,9 @@ def get_app_class():
 
 
 def main():
-    import tkinter as tk
-    root = tk.Tk()
+    import customtkinter as ctk
+    ctk.set_appearance_mode("light")
+    root = ctk.CTk()
     get_app_class()(root)
     root.mainloop()
 

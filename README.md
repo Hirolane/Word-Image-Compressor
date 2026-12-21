@@ -8,7 +8,7 @@
 
 ## Запуск
 
-Установите Python с https://www.python.org/downloads/ . В Windows включите Python в PATH и компонент Tcl/Tk. Распакуйте архив в новую папку и запустите `start_windows.bat`. При первом запуске он создаст `.venv` и установит Pillow из интернета; последующие запуски работают без интернета.
+Установите Python с https://www.python.org/downloads/ . В Windows включите Python в PATH и компонент Tcl/Tk. Распакуйте архив в новую папку и запустите `start_windows.bat`. При первом запуске он создаст `.venv` и установит Pillow, CustomTkinter из интернета; последующие запуски работают без интернета.
 
 Запуск вручную:
 
