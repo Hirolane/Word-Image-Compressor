@@ -54,6 +54,16 @@ class Tree(Widget):
         return self.focus_id
     def heading(self, key, **values):
         self.headers[key] = values
+    def see(self, row):
+        pass
+    def focus_set(self):
+        pass
+    def identify_region(self, x, y):
+        return "cell"
+    def identify_column(self, x):
+        return "#1"
+    def identify_row(self, y):
+        return self.get_children()[y]
 
 
 class Root:
@@ -136,6 +146,28 @@ class InterfaceTests(unittest.TestCase):
         self.assertNotIn(0, a.checked)
         self.assertTrue(a.pictures[0].approved)
         self.assertEqual(a.current, 1)
+
+    def test_decision_advances_in_visible_order(self):
+        a = self.app
+        rows = list(a.tree.get_children())
+        a.current = int(rows[0])
+        a.approve(True)
+        self.assertEqual(a.current, int(rows[1]))
+        a.approve(False)
+        self.assertEqual(a.current, int(rows[2]))
+        a.approve(False)
+        self.assertEqual(a.current, int(rows[2]))
+
+    def test_shift_checkbox_selects_range_in_sorted_order(self):
+        from types import SimpleNamespace
+        a = self.app
+        a.checked.clear()
+        a.click_check(SimpleNamespace(x=0, y=0, state=0))
+        a.click_check(SimpleNamespace(x=0, y=2, state=1))
+        self.assertEqual(a.checked, {0, 1, 2})
+        a.click_check(SimpleNamespace(x=0, y=0, state=0))
+        a.click_check(SimpleNamespace(x=0, y=2, state=1))
+        self.assertEqual(a.checked, set())
 
     def test_hidden_checked_items_remain_explicit_and_are_processed(self):
         a = self.app

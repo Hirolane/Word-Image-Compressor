@@ -279,6 +279,7 @@ def get_app_class():
             self.checked = set()
             self.kept = set()
             self.current = None
+            self.check_anchor = None
             self.refreshing = False
             self.dirty = False
             self.source = self.backup = None
@@ -383,6 +384,7 @@ def get_app_class():
             self.tree.bind("<Button-1>", self.click_check)
             self.tree.bind("<space>", self.toggle_current)
             self.tree.bind("<Control-a>", lambda _: self.check_visible(True))
+            self.tree.bind("<Control-A>", lambda _: self.check_visible(True))
 
             body = ttk.Frame(self.main_split, padding=(0, 10, 0, 0))
             self.main_split.add(body, weight=3)
@@ -905,7 +907,21 @@ def get_app_class():
                 return
             row = self.tree.identify_row(event.y)
             if row and self.tree.identify_column(event.x) == "#1":
-                self.toggle_checked(int(row))
+                self.tree.focus_set()
+                index = int(row)
+                rows = list(self.tree.get_children())
+                anchor = getattr(self, "check_anchor", None)
+                if event.state & 0x0001 and str(anchor) in rows:
+                    start, end = sorted((rows.index(str(anchor)), rows.index(row)))
+                    indices = {int(item) for item in rows[start:end + 1]}
+                    if anchor in self.checked:
+                        self.checked.update(indices)
+                    else:
+                        self.checked.difference_update(indices)
+                    self.refresh()
+                else:
+                    self.toggle_checked(index)
+                    self.check_anchor = index
                 return "break"
 
         def set_approved(self, index, value):
@@ -927,9 +943,17 @@ def get_app_class():
         def approve(self, value):
             if self.busy:
                 return
+            rows = list(self.tree.get_children())
+            current = self.current
+            position = rows.index(str(current)) if str(current) in rows else -1
             for i in self.selected():
                 self.set_approved(i, value)
+            if position >= 0 and self.pictures[current].result is not None and (not value or self.pictures[current].approved):
+                self.current = next((int(row) for row in rows[position + 1:]
+                                     if self.visible(self.pictures[int(row)], int(row))), current)
             self.refresh()
+            if self.current is not None:
+                self.tree.see(str(self.current))
             count = sum(p.approved for p in self.pictures)
             self.status.set(f"Одобрено: {count}. Одобрить можно только результаты, которые меньше оригинала.")
 
